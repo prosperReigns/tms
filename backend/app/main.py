@@ -1,18 +1,21 @@
 from datetime import datetime, timezone
 from enum import Enum
+from hmac import compare_digest
 from uuid import UUID, uuid4
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from sqlalchemy import DateTime, Float, ForeignKey, Integer, String, create_engine, func, select, text
+from sqlalchemy import DateTime, Float, ForeignKey, Integer, String, func, select
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
+from sqlalchemy import create_engine
 
 
 class Settings(BaseSettings):
-    database_url: str = "postgresql+psycopg2://urbanflow:urbanflow@db:5432/urbanflow"
-    ingestion_key: str = "change-this-before-deployment"
+    database_url: str
+    ingestion_key: str
+    environment: str = "development"
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 
@@ -32,13 +35,13 @@ class RoadSegment(Base):
     area: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
     road_class: Mapped[str | None] = mapped_column(String(50), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    observations: Mapped[list["TrafficObservation"]] = relationship(back_populates="segment")
+    observations: Mapped[list["TrafficObservation"]] = relationship(back_populates="segment", cascade="all, delete-orphan")
 
 
 class TrafficObservation(Base):
     __tablename__ = "traffic_observations"
     id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
-    segment_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("road_segments.id"), index=True)
+    segment_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("road_segments.id", ondelete="CASCADE"), index=True)
     observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
     vehicle_count: Mapped[int] = mapped_column(Integer, nullable=False)
     average_speed_kph: Mapped[float | None] = mapped_column(Float, nullable=True)
@@ -90,7 +93,7 @@ class Condition(str, Enum):
 
 
 def classify(speed: float | None) -> Condition:
-    # Initial thresholds are provisional and must be calibrated against Lagos field data.
+    # Provisional thresholds; calibrate with measured Lagos corridor data.
     if speed is None:
         return Condition.unknown
     if speed >= 45:
@@ -111,23 +114,15 @@ def get_db():
 
 
 def require_ingestion_key(x_ingestion_key: str | None = Header(default=None)):
-    if not x_ingestion_key or x_ingestion_key != settings.ingestion_key:
+    if not x_ingestion_key or not compare_digest(x_ingestion_key, settings.ingestion_key):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid ingestion key")
 
 
 app = FastAPI(
     title="UrbanFlow API",
     description="MVP traffic observation and road-condition API for Lagos.",
-    version="0.1.0",
+    version="0.2.0",
 )
-
-
-@app.on_event("startup")
-def startup():
-    # Local MVP bootstrap. Replace create_all with Alembic migrations before shared deployment.
-    with engine.begin() as connection:
-        connection.execute(text("CREATE EXTENSION IF NOT EXISTS postgis"))
-    Base.metadata.create_all(bind=engine)
 
 
 @app.get("/health")
@@ -192,10 +187,32 @@ def segment_traffic(segment_id: UUID, db=Depends(get_db)):
     }
 
 
+@app.get("/api/v1/segments/{segment_id}/history", response_model=list[ObservationOut])
+def segment_history(
+    segment_id: UUID,
+    since: datetime | None = None,
+    until: datetime | None = None,
+    limit: int = Query(default=100, ge=1, le=1000),
+    db=Depends(get_db),
+):
+    if db.get(RoadSegment, segment_id) is None:
+        raise HTTPException(status_code=404, detail="Road segment not found")
+    if since and since.tzinfo is None or until and until.tzinfo is None:
+        raise HTTPException(status_code=422, detail="since and until must include timezone offsets")
+    if since and until and since > until:
+        raise HTTPException(status_code=422, detail="since must be earlier than until")
+    stmt = select(TrafficObservation).where(TrafficObservation.segment_id == segment_id)
+    if since:
+        stmt = stmt.where(TrafficObservation.observed_at >= since)
+    if until:
+        stmt = stmt.where(TrafficObservation.observed_at <= until)
+    stmt = stmt.order_by(TrafficObservation.observed_at.desc()).limit(limit)
+    return list(db.scalars(stmt))
+
+
 @app.get("/api/v1/traffic/summary")
 def traffic_summary(db=Depends(get_db)):
-    # Select the latest observation per road segment; tie-break on creation time.
-    latest_per_segment = (
+    latest_ids = (
         select(
             TrafficObservation.segment_id,
             func.max(TrafficObservation.observed_at).label("latest_at"),
@@ -205,16 +222,22 @@ def traffic_summary(db=Depends(get_db)):
     )
     rows = db.execute(
         select(RoadSegment, TrafficObservation)
-        .join(latest_per_segment, latest_per_segment.c.segment_id == RoadSegment.id)
+        .join(latest_ids, latest_ids.c.segment_id == RoadSegment.id)
         .join(
             TrafficObservation,
             (TrafficObservation.segment_id == RoadSegment.id)
-            & (TrafficObservation.observed_at == latest_per_segment.c.latest_at),
+            & (TrafficObservation.observed_at == latest_ids.c.latest_at),
         )
     ).all()
+    # Resolve equal observation timestamps deterministically in Python.
+    newest_by_segment = {}
+    for segment, observation in rows:
+        current = newest_by_segment.get(segment.id)
+        if current is None or observation.created_at > current[1].created_at:
+            newest_by_segment[segment.id] = (segment, observation)
     counts = {condition.value: 0 for condition in Condition}
     items = []
-    for segment, observation in rows:
+    for segment, observation in newest_by_segment.values():
         condition = classify(observation.average_speed_kph)
         counts[condition.value] += 1
         items.append({
