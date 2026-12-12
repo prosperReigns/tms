@@ -159,3 +159,14 @@ td:first-child span{font-size:9px;color:#98a3ae}
 .device-state.offline,.device-state.disabled{background:#fff0f1;color:#c34f59}
 .device-state.never-seen{background:#f0f3f6;color:#778594}
 @media(max-width:700px){.device-row{align-items:flex-start;flex-direction:column}.device-row .row-actions{width:100%;flex-direction:row}.device-row .row-actions button{flex:1}}
+
+.camera-stream-config{display:flex;flex-direction:column;gap:8px;margin-top:9px;padding:10px;background:#f7fafb;border:1px solid #e6edf0;border-radius:7px;max-width:480px}
+.camera-stream-state{display:flex;flex-direction:column;gap:4px}
+.camera-stream-state b{font-size:9px;color:#536477}
+.camera-stream-state small{font-size:8px;color:#8996a4}
+.camera-stream-state .camera-error{color:#bd5555}
+.device-state.not-configured{background:#f0f3f6;color:#778594}
+.camera-stream-form{display:flex;align-items:flex-end;gap:7px}
+.camera-stream-form label{display:flex;flex-direction:column;gap:5px;flex:1;min-width:0;font-size:9px;color:#627284;font-weight:700}
+.camera-stream-form input{width:100%;min-width:0;border:1px solid #dce3e8;border-radius:5px;padding:8px;font-size:9px;background:#fff;color:#34445a}
+@media(max-width:700px){.camera-stream-form{align-items:stretch;flex-direction:column}.camera-stream-form button{width:100%}.camera-stream-config{max-width:100%;width:100%}}
