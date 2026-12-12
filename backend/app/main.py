@@ -1,6 +1,8 @@
 from datetime import datetime, timedelta, timezone
 import hashlib
 import secrets
+import ipaddress
+from urllib.parse import urlsplit
 import json
 from enum import Enum
 from hmac import compare_digest
@@ -12,6 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pwdlib import PasswordHash
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, func, select
 from geoalchemy2 import Geometry, WKTElement
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
@@ -25,6 +28,8 @@ class Settings(BaseSettings):
     jwt_secret: str = "CHANGE-ME-BEFORE-DEPLOYMENT"
     access_token_minutes: int = 30
     environment: str = "development"
+    camera_stream_encryption_key: str | None = None
+    vision_probe_interval_seconds: int = 60
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 
@@ -115,6 +120,19 @@ class Device(Base):
     last_observation_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_by: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class CameraStream(Base):
+    __tablename__ = "camera_streams"
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    device_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("devices.id", ondelete="CASCADE"), nullable=False, unique=True)
+    encrypted_url: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="unknown")
+    last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_frame_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
 
 class TrafficObservation(Base):
@@ -255,6 +273,39 @@ class DeviceOut(BaseModel):
     last_seen_at: datetime | None
     last_observation_at: datetime | None
     created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class CameraStreamCreate(BaseModel):
+    stream_url: str = Field(min_length=12, max_length=2048)
+
+    @model_validator(mode="after")
+    def validate_private_rtsp_endpoint(self):
+        parsed = urlsplit(self.stream_url)
+        if parsed.scheme not in {"rtsp", "rtsps"} or not parsed.hostname:
+            raise ValueError("Only RTSP/RTSPS stream URLs are supported")
+        try:
+            address = ipaddress.ip_address(parsed.hostname)
+        except ValueError:
+            raise ValueError("Camera host must be a private IPv4 or IPv6 address")
+        if not address.is_private or address.is_loopback or address.is_link_local or address.is_multicast or address.is_unspecified:
+            raise ValueError("Camera host must be a usable private-network address")
+        if parsed.port is not None and not (1 <= parsed.port <= 65535):
+            raise ValueError("Invalid camera stream port")
+        if parsed.fragment:
+            raise ValueError("Stream URL fragments are not supported")
+        return self
+
+
+class CameraStreamOut(BaseModel):
+    id: UUID
+    device_id: UUID
+    status: str
+    last_checked_at: datetime | None
+    last_frame_at: datetime | None
+    last_error: str | None
+    updated_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -636,6 +687,56 @@ def rotate_device_key(device_id: UUID, db=Depends(get_db),
     audit(db, actor, "device.credential_rotated", "device", str(device.id))
     db.commit()
     return {"device_id": device.id, "device_key": raw_key}
+
+
+def camera_fernet() -> Fernet:
+    if not settings.camera_stream_encryption_key:
+        raise HTTPException(status_code=503, detail="Camera stream encryption is not configured")
+    try:
+        return Fernet(settings.camera_stream_encryption_key.encode("ascii"))
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=503, detail="Camera stream encryption key is invalid")
+
+
+@app.put("/api/v1/devices/{device_id}/camera-stream", response_model=CameraStreamOut)
+def configure_camera_stream(device_id: UUID, payload: CameraStreamCreate, db=Depends(get_db),
+                             actor: User = Depends(require_roles(UserRole.admin, UserRole.operator))):
+    device = db.get(Device, device_id)
+    if device is None or device.device_type != "camera":
+        raise HTTPException(status_code=404, detail="Camera device not found")
+    cipher = camera_fernet()
+    encrypted = cipher.encrypt(payload.stream_url.encode("utf-8")).decode("ascii")
+    stream = db.scalar(select(CameraStream).where(CameraStream.device_id == device.id))
+    if stream is None:
+        stream = CameraStream(device_id=device.id, encrypted_url=encrypted, status="pending")
+        db.add(stream)
+    else:
+        stream.encrypted_url = encrypted
+        stream.status = "pending"
+        stream.last_error = None
+    audit(db, actor, "camera_stream.configured", "device", str(device.id), {"protocol": urlsplit(payload.stream_url).scheme})
+    db.commit()
+    db.refresh(stream)
+    return stream
+
+
+@app.get("/api/v1/camera-streams", response_model=list[CameraStreamOut])
+def list_camera_streams(db=Depends(get_db), _actor: User = Depends(get_current_user)):
+    return list(db.scalars(select(CameraStream).order_by(CameraStream.updated_at.desc())))
+
+
+@app.delete("/api/v1/devices/{device_id}/camera-stream", status_code=204)
+def remove_camera_stream(device_id: UUID, db=Depends(get_db),
+                         actor: User = Depends(require_roles(UserRole.admin, UserRole.operator))):
+    device = db.get(Device, device_id)
+    if device is None or device.device_type != "camera":
+        raise HTTPException(status_code=404, detail="Camera device not found")
+    stream = db.scalar(select(CameraStream).where(CameraStream.device_id == device.id))
+    if stream is not None:
+        db.delete(stream)
+        audit(db, actor, "camera_stream.removed", "device", str(device.id))
+        db.commit()
+    return None
 
 
 @app.post("/api/v1/device-ingest/heartbeat")
