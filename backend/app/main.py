@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     vision_onnx_model_path: str | None = None
     vision_confidence_threshold: float = 0.35
     vision_input_size: int = 640
+    vision_stream_session_seconds: int = 20
+    vision_inference_every_n_frames: int = 3
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 
@@ -137,8 +139,26 @@ class CameraStream(Base):
     detection_status: Mapped[str] = mapped_column(String(20), nullable=False, default="disabled")
     last_detection_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_vehicle_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    count_line_x1: Mapped[float | None] = mapped_column(Float, nullable=True)
+    count_line_y1: Mapped[float | None] = mapped_column(Float, nullable=True)
+    count_line_x2: Mapped[float | None] = mapped_column(Float, nullable=True)
+    count_line_y2: Mapped[float | None] = mapped_column(Float, nullable=True)
+    positive_direction: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    negative_direction: Mapped[str | None] = mapped_column(String(80), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class VehicleFlowCount(Base):
+    __tablename__ = "vehicle_flow_counts"
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    device_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("devices.id", ondelete="CASCADE"), nullable=False, index=True)
+    segment_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("road_segments.id", ondelete="CASCADE"), nullable=False, index=True)
+    direction: Mapped[str] = mapped_column(String(80), nullable=False)
+    vehicle_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    window_started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    counted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class TrafficObservation(Base):
@@ -304,6 +324,23 @@ class CameraStreamCreate(BaseModel):
         return self
 
 
+class CameraCountingLineUpdate(BaseModel):
+    x1: float = Field(ge=0, le=1)
+    y1: float = Field(ge=0, le=1)
+    x2: float = Field(ge=0, le=1)
+    y2: float = Field(ge=0, le=1)
+    positive_direction: str = Field(min_length=1, max_length=80)
+    negative_direction: str = Field(min_length=1, max_length=80)
+
+    @model_validator(mode="after")
+    def validate_line(self):
+        if self.x1 == self.x2 and self.y1 == self.y2:
+            raise ValueError("Counting line endpoints must be different")
+        if self.positive_direction.strip() == self.negative_direction.strip():
+            raise ValueError("Direction labels must be different")
+        return self
+
+
 class CameraStreamOut(BaseModel):
     id: UUID
     device_id: UUID
@@ -314,6 +351,12 @@ class CameraStreamOut(BaseModel):
     detection_status: str
     last_detection_at: datetime | None
     last_vehicle_count: int | None
+    count_line_x1: float | None
+    count_line_y1: float | None
+    count_line_x2: float | None
+    count_line_y2: float | None
+    positive_direction: str | None
+    negative_direction: str | None
     updated_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
@@ -733,6 +776,43 @@ def configure_camera_stream(device_id: UUID, payload: CameraStreamCreate, db=Dep
     db.commit()
     db.refresh(stream)
     return stream
+
+
+@app.put("/api/v1/devices/{device_id}/counting-line", response_model=CameraStreamOut)
+def configure_counting_line(device_id: UUID, payload: CameraCountingLineUpdate, db=Depends(get_db),
+                            actor: User = Depends(require_roles(UserRole.admin, UserRole.operator))):
+    device = db.get(Device, device_id)
+    if device is None or device.device_type != "camera":
+        raise HTTPException(status_code=404, detail="Camera device not found")
+    stream = db.scalar(select(CameraStream).where(CameraStream.device_id == device.id))
+    if stream is None:
+        raise HTTPException(status_code=409, detail="Configure the camera stream before its counting line")
+    stream.count_line_x1, stream.count_line_y1 = payload.x1, payload.y1
+    stream.count_line_x2, stream.count_line_y2 = payload.x2, payload.y2
+    stream.positive_direction = payload.positive_direction.strip()
+    stream.negative_direction = payload.negative_direction.strip()
+    audit(db, actor, "camera.counting_line_configured", "device", str(device.id),
+          {"positive_direction": stream.positive_direction, "negative_direction": stream.negative_direction})
+    db.commit()
+    db.refresh(stream)
+    return stream
+
+
+@app.get("/api/v1/devices/{device_id}/vehicle-flow")
+def get_vehicle_flow(device_id: UUID, since: datetime | None = None,
+                     limit: int = Query(default=100, ge=1, le=1000), db=Depends(get_db),
+                     _actor: User = Depends(get_current_user)):
+    device = db.get(Device, device_id)
+    if device is None or device.device_type != "camera":
+        raise HTTPException(status_code=404, detail="Camera device not found")
+    if since is not None and since.tzinfo is None:
+        raise HTTPException(status_code=422, detail="since must include a timezone offset")
+    stmt = select(VehicleFlowCount).where(VehicleFlowCount.device_id == device_id)
+    if since is not None:
+        stmt = stmt.where(VehicleFlowCount.counted_at >= since)
+    rows = db.scalars(stmt.order_by(VehicleFlowCount.counted_at.desc()).limit(limit))
+    return [{"id": row.id, "direction": row.direction, "vehicle_count": row.vehicle_count,
+             "window_started_at": row.window_started_at, "counted_at": row.counted_at} for row in rows]
 
 
 @app.get("/api/v1/camera-streams", response_model=list[CameraStreamOut])
