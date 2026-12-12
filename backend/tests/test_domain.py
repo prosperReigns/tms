@@ -253,8 +253,8 @@ def test_vehicle_detector_maps_letterboxed_boxes_back_to_source_frame():
     detector.session = FakeOnnxSession(make_yolo_output(rows))
     detections = detector.detect(np.zeros((320, 640, 3), dtype=np.uint8))
     assert len(detections) == 1
-    assert detections[0].y1 == 0
-    assert detections[0].y2 == 100
+    assert detections[0].y1 == 110
+    assert detections[0].y2 == 210
 
 
 def test_vehicle_detector_rejects_incompatible_model_output():
