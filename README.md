@@ -89,5 +89,17 @@ Useful read endpoints:
 ## Important security boundary
 Write and ingestion endpoints currently use one shared development-stage ingestion key. This is not production user authentication. Do not put this key in frontend/browser code. Before a real pilot, implement individual accounts, role-based access, scoped source credentials, key rotation, audit trails, tenant isolation and appropriate retention controls. Do not submit personally identifying vehicle/driver data to this MVP. Traffic observations are operational data, not proof of an offence.
 
+## Automated checks
+
+GitHub Actions runs backend unit tests, applies database migrations against PostGIS, and builds the TypeScript dashboard on pushes and pull requests. The checks are a guardrail; a green build does not replace corridor field validation or a security review.
+
+Run backend tests locally from the repository root:
+
+```bash
+cd backend
+python -m pip install -r requirements.txt
+DATABASE_URL=postgresql+psycopg2://urbanflow:urbanflow@localhost:5432/urbanflow INGESTION_KEY=local-test-key python -m pytest
+```
+
 ## Database migrations
 Migration scripts live in `backend/migrations/versions`. The container applies them at startup. Do not edit an already-applied migration; create a new revision for schema changes.
