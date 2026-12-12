@@ -41,6 +41,7 @@ Traffic speed thresholds are provisional and must be calibrated using real measu
 4. Edit `.env`. Use strong, unique values for the database password, ingestion key and JWT signing secret. Generate the JWT secret with `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
 5. Generate the camera-stream encryption key and add it to `.env`:
    ```bash
+   python -m pip install cryptography
    python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
    ```
    Set the output as `CAMERA_STREAM_ENCRYPTION_KEY`. Keep this key backed up securely; losing it makes saved camera stream addresses unreadable.
