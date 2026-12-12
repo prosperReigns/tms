@@ -17,13 +17,15 @@ def tracker(**kwargs):
 def test_vehicle_is_counted_once_when_crossing_line():
     t = tracker()
     assert t.update([det(40, 40)]) == []
-    assert t.update([det(60, 40)]) == [pytest.approx] if False else t.update([]) == []
+    result = t.update([det(110, 40)])
+    assert len(result) == 1
+    assert t.update([det(130, 40)]) == []
 
 
 def test_crossing_direction_and_single_count_per_track():
     t = tracker()
     t.update([det(40, 40)])
-    result = t.update([det(80, 40)])
+    result = t.update([det(110, 40)])
     assert len(result) == 1
     assert result[0].direction == "southbound"
     assert t.update([det(120, 40)]) == []
@@ -32,7 +34,7 @@ def test_crossing_direction_and_single_count_per_track():
 def test_opposite_direction_is_labelled_separately():
     t = tracker()
     t.update([det(130, 40)])
-    result = t.update([det(90, 40)])
+    result = t.update([det(80, 40)])
     assert len(result) == 1
     assert result[0].direction == "northbound"
 
