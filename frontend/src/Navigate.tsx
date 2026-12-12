@@ -28,7 +28,7 @@ export default function Navigate() {
   const originPoint = useMemo(() => parsePoint(origin), [origin]);
   const destinationPoint = useMemo(() => parsePoint(destination), [destination]);
   const route = result?.routes[selected] ?? null;
-  const points = route?.segments.map((item) => [item.latitude, item.longitude] as [number, number]) ?? [];
+  const points = useMemo(() => route?.segments.map((item) => [item.latitude, item.longitude] as [number, number]) ?? [], [route]);
   async function locate() {
     setError("");
     if (!navigator.geolocation) { setError("Location is not supported by this browser. Enter coordinates instead."); return; }
