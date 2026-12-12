@@ -145,3 +145,17 @@ td:first-child span{font-size:9px;color:#98a3ae}
 .severity-tag.high{background:#fff0e8;color:#c75f31}
 .severity-tag.critical{background:#ffeaed;color:#c23c4a}
 @media(max-width:700px){.incident-row{align-items:flex-start;flex-direction:column}.incident-row .row-actions,.incident-row .row-actions select{width:100%;max-width:none}}
+
+.device-key-panel{display:flex;flex-direction:column;gap:9px;padding:14px;margin:14px 0;border:1px solid #f0d9a5;background:#fff9eb;border-radius:8px}
+.device-key-panel b{font-size:11px;color:#8c651c}
+.device-key-panel code{display:block;overflow-wrap:anywhere;background:#fff;padding:10px;border:1px solid #efdfbd;border-radius:6px;color:#34445a;font-size:10px}
+.device-key-panel small{font-size:9px;color:#8b7955;line-height:1.5}
+.device-key-panel .secondary-button{align-self:flex-start}
+.device-health-summary{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.device-health-summary span{padding:7px 9px;background:#f2f5f7;border-radius:5px;color:#687889;font-size:9px;font-weight:700}
+.device-row{align-items:center}
+.device-state{display:inline-flex;margin-left:6px;padding:3px 6px;border-radius:4px;font-size:8px!important;font-weight:800;text-transform:uppercase}
+.device-state.online{background:#e8f7f1;color:#15966c}
+.device-state.offline,.device-state.disabled{background:#fff0f1;color:#c34f59}
+.device-state.never-seen{background:#f0f3f6;color:#778594}
+@media(max-width:700px){.device-row{align-items:flex-start;flex-direction:column}.device-row .row-actions{width:100%;flex-direction:row}.device-row .row-actions button{flex:1}}
