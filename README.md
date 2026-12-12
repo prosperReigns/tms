@@ -39,7 +39,12 @@ Traffic speed thresholds are provisional and must be calibrated using real measu
    cp .env.example .env
    ```
 4. Edit `.env`. Use strong, unique values for the database password, ingestion key and JWT signing secret. Generate the JWT secret with `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
-5. Start the stack:
+5. Generate the camera-stream encryption key and add it to `.env`:
+   ```bash
+   python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+   ```
+   Set the output as `CAMERA_STREAM_ENCRYPTION_KEY`. Keep this key backed up securely; losing it makes saved camera stream addresses unreadable.
+6. Start the stack:
    ```bash
    docker compose up --build
    ```
@@ -109,6 +114,9 @@ Device endpoints:
 - `GET /api/v1/devices` — authenticated staff; list device metadata and health timestamps (never returns credentials).
 - `PATCH /api/v1/devices/{device_id}` — admin/operator; enable or disable a device.
 - `POST /api/v1/devices/{device_id}/rotate-key` — admin/operator; revoke the previous credential and issue a new one-time key.
+- `PUT /api/v1/devices/{device_id}/camera-stream` — admin/operator; configure an RTSP/RTSPS URL for a camera. The URL is encrypted before storage and never returned by the API.
+- `GET /api/v1/camera-streams` — authenticated staff; view stream health metadata without credentials or URL.
+- `DELETE /api/v1/devices/{device_id}/camera-stream` — admin/operator; remove the saved stream configuration.
 - `POST /api/v1/device-ingest/heartbeat` — device authentication via `X-Device-Key`.
 - `POST /api/v1/device-ingest/observations` — device authentication via `X-Device-Key`; submits `observed_at`, `vehicle_count` and optional `average_speed_kph`. The device's registered segment and device type are attached server-side.
 
@@ -130,7 +138,13 @@ Content-Type: application/json
 
 Send device credentials only over HTTPS. Store them in a protected device secret store, not source code, browser JavaScript or public mobile builds. A heartbeat updates last-seen time; an accepted observation also updates last-observation time. The dashboard labels a device online when it has checked in within the previous five minutes. This threshold is an initial operational default.
 
-This integration accepts structured telemetry and health signals. It does not yet connect RTSP/ONVIF video streams, run computer vision/ANPR, or decode proprietary GPS protocols. Those require per-vendor adapters, camera/network access, and a separately designed evidence/privacy workflow.
+### RTSP camera connectivity worker
+
+The separate `vision-worker` service uses OpenCV/FFmpeg to attempt opening configured camera streams and read one frame on a configurable interval (default 60 seconds). It records online/offline status, last probe time, last successful frame time and a sanitized error. It releases the frame immediately; it does not save or transmit video.
+
+For safety, this initial release accepts only RTSP/RTSPS URLs whose host is a private IP address. Public IPs, localhost, link-local addresses and hostnames are rejected. Ensure the Docker host can route to the camera VLAN/subnet and firewall rules allow the camera's RTSP port. The dashboard shows camera stream health in the Devices workspace.
+
+This is a connectivity probe, not yet vehicle detection or ANPR. It does not implement ONVIF discovery/PTZ, recording, frame retention, or proprietary GPS adapters. Vehicle detection requires a selected and validated ONNX model, hardware/performance testing, and human-reviewed calibration before its counts should influence operational decisions.
 
 ## Security boundary
 
