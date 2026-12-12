@@ -14,8 +14,8 @@ def _speed_buckets(observations, now):
         at = row.observed_at
         if speed is None or speed < 0 or at > now or at < now - timedelta(minutes=60):
             continue
-        minute = int(at.timestamp() // 600) * 10
-        buckets[minute].append(float(speed))
+        bucket_start = int(at.timestamp() // 600) * 600
+        buckets[bucket_start].append(float(speed))
     return {key: median(values) for key, values in buckets.items()}
 
 
