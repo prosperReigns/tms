@@ -10,3 +10,8 @@ htmlcov/
 .idea/
 .vscode/
 .DS_Store
+
+# Keep proprietary/large vision model weights out of Git.
+/models/*.onnx
+/models/*.pt
+/models/*.engine
