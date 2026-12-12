@@ -127,15 +127,18 @@ def run_cycle(cipher: Fernet, detector=None, detection_error: str | None = None)
                         device_id=device.id,
                     ))
                     device.last_observation_at = checked_at
-                    for direction, count in flow.items():
-                        db.add(VehicleFlowCount(
-                            device_id=device.id,
-                            segment_id=device.segment_id,
-                            direction=direction,
-                            vehicle_count=count,
-                            window_started_at=checked_at,
-                            counted_at=datetime.now(timezone.utc),
-                        ))
+                    if stream.positive_direction and stream.negative_direction:
+                        # Persist zero-count sessions too: otherwise "no vehicles"
+                        # is indistinguishable from a camera that never reported.
+                        for direction in (stream.positive_direction, stream.negative_direction):
+                            db.add(VehicleFlowCount(
+                                device_id=device.id,
+                                segment_id=device.segment_id,
+                                direction=direction,
+                                vehicle_count=flow.get(direction, 0),
+                                window_started_at=checked_at,
+                                counted_at=checked_at,
+                            ))
                 except Exception:
                     stream.detection_status = "error"
                     stream.last_error = "Vehicle inference failed; inspect worker logs"
