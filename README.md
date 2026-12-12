@@ -145,7 +145,15 @@ The separate `vision-worker` service uses OpenCV/FFmpeg to attempt opening confi
 
 For safety, this initial release accepts only RTSP/RTSPS URLs whose host is a private IP address. Public IPs, localhost, link-local addresses and hostnames are rejected. Ensure the Docker host can route to the camera VLAN/subnet and firewall rules allow the camera's RTSP port. The dashboard shows camera stream health in the Devices workspace.
 
-This is a connectivity probe, not yet vehicle detection or ANPR. It does not implement ONVIF discovery/PTZ, recording, frame retention, or proprietary GPS adapters. Vehicle detection requires a selected and validated ONNX model, hardware/performance testing, and human-reviewed calibration before its counts should influence operational decisions.
+### ONNX vehicle detection
+
+The worker can optionally run a YOLOv8-style COCO ONNX detector on each sampled frame. It filters the COCO vehicle classes: car, motorcycle, bus and truck. The model must expose a single input and a YOLO output tensor with 80 COCO class scores (84 values per candidate: centre-x, centre-y, width, height, then class scores), in either channel-first or candidate-first layout. Preprocessing uses aspect-preserving letterboxing and class-wise non-maximum suppression.
+
+No model weights are included or downloaded automatically. Obtain and validate a model whose licence permits your intended use, place it in the configured model directory, and set `VISION_ONNX_MODEL_PATH=/models/your-model.onnx`. Set `VISION_MODELS_DIR` if you use a different host directory. Configure `VISION_CONFIDENCE_THRESHOLD` and `VISION_INPUT_SIZE` as needed. The worker uses ONNX Runtime CPU execution by default.
+
+When a model is configured and inference succeeds, one `TrafficObservation` is written for the sampled frame with its detected vehicle count, camera device ID and timestamp. The Devices workspace shows detection readiness, the last inference time and the last frame-level count. Without a model, camera connectivity monitoring continues and detection remains disabled.
+
+These counts are detections visible in one sampled frame, not unique vehicles passing a line, hourly traffic flow, or calibrated road occupancy. The worker deliberately leaves average speed empty. It does not yet perform multi-object tracking, directional line-crossing counts, speed estimation, ANPR, ONVIF discovery/PTZ, or video recording. A green CI run validates software behaviour with test tensors, not model accuracy or camera hardware. Validate the model against representative Lagos camera footage and camera angles before using counts operationally.
 
 ## Security boundary
 
