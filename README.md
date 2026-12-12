@@ -155,7 +155,7 @@ When a model is configured and inference succeeds, one `TrafficObservation` is w
 
 Frame-level detections are not unique vehicle passages, hourly traffic flow, or calibrated road occupancy. Average speed remains empty. The worker now supports bounded camera sessions and an ephemeral, camera-local IoU tracker when a virtual counting line is configured. Track IDs are held only in memory and are not persisted or shared across cameras.
 
-Configure a counting line after saving the camera stream:
+Configure a counting line after saving the camera stream. Coordinates are normalized to the frame; the directed line runs from point A to point B. The `positive_direction` label is used when a vehicle crosses from the negative side to the positive side of that directed line; `negative_direction` is used for the reverse crossing:
 - `PUT /api/v1/devices/{device_id}/counting-line` — admin/operator; supply normalized image coordinates from 0 to 1 and two distinct direction labels.
 - Example body:
   ```json
