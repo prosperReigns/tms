@@ -240,3 +240,18 @@ def test_vehicle_detector_rejects_empty_frame():
     detector = object.__new__(OnnxVehicleDetector)
     with pytest.raises(ValueError, match="non-empty"):
         detector.detect(np.zeros((0, 0, 3), dtype=np.uint8))
+
+
+def test_vehicle_detector_maps_letterboxed_boxes_back_to_source_frame():
+    rows = np.zeros((1, 84), dtype=np.float32)
+    rows[0, :4] = [320, 320, 100, 100]
+    rows[0, 4 + 2] = 0.9
+    detector = object.__new__(OnnxVehicleDetector)
+    detector.confidence_threshold = 0.35
+    detector.input_size = 640
+    detector.input_name = "images"
+    detector.session = FakeOnnxSession(make_yolo_output(rows))
+    detections = detector.detect(np.zeros((320, 640, 3), dtype=np.uint8))
+    assert len(detections) == 1
+    assert detections[0].y1 == 0
+    assert detections[0].y2 == 100
