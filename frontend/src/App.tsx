@@ -59,7 +59,6 @@ function App() {
   const [analyticsBucket, setAnalyticsBucket] = useState(15);
   const [analyticsError, setAnalyticsError] = useState("");
   const [analyticsRefresh, setAnalyticsRefresh] = useState(0);
-  const [analyticsRefresh, setAnalyticsRefresh] = useState(0);
   const [issuedDeviceKey, setIssuedDeviceKey] = useState("");
   const [deviceForm, setDeviceForm] = useState({ name: "", device_type: "camera" as "camera" | "gps", external_id: "", segment_id: "" });
   const [assignees, setAssignees] = useState<Assignee[]>([]);
