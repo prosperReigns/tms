@@ -10,7 +10,11 @@ UrbanFlow is a Lagos-focused traffic monitoring and intelligence platform.
 - **Local orchestration:** Docker Compose
 
 ## Current MVP capabilities
-- Register monitored road segments, optionally with WGS84 coordinates.
+- Register, update, view and archive road segments with WGS84 coordinates.
+- Authenticate staff with short-lived JWT access tokens and Argon2 password hashes.
+- Enforce administrator/operator/analyst/viewer role boundaries.
+- Record management actions in an audit log.
+- Bootstrap the first administrator through a one-time command.
 - Store road locations as PostGIS points.
 - Ingest timestamped traffic observations.
 - Retrieve the latest traffic condition for a segment.
@@ -28,7 +32,7 @@ Traffic speed thresholds are provisional and must be calibrated using real measu
    ```bash
    cp .env.example .env
    ```
-4. Edit `.env`. Use a strong database password and a long random ingestion key.
+4. Edit `.env`. Use strong, unique values for the database password, ingestion key and JWT signing secret. Generate the JWT secret with `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
 5. Start the stack:
    ```bash
    docker compose up --build
@@ -41,25 +45,29 @@ Open:
 
 The API container waits for PostgreSQL, applies Alembic migrations, then starts FastAPI. The dashboard refreshes its traffic data every 30 seconds.
 
+## First administrator and authentication
+
+After the stack has started and migrations have completed, create the first administrator:
+
+```bash
+docker compose exec api sh -c 'BOOTSTRAP_ADMIN_EMAIL=admin@your-organisation.example BOOTSTRAP_ADMIN_NAME="UrbanFlow Administrator" BOOTSTRAP_ADMIN_PASSWORD="replace-with-a-unique-password-12-chars-minimum" python -m app.create_admin'
+```
+
+Use a unique password. The command refuses to overwrite an existing account. Authenticate with `POST /api/v1/auth/login` using JSON containing `email` and `password`. Pass the returned token as `Authorization: Bearer TOKEN`. Access tokens expire after 30 minutes.
+
+Roles: **admin** manages users, segments and audit records; **operator** manages segments and views audit records; **analyst** and **viewer** have read access.
+
 ## API quick start
 
-Create a road segment:
+Road-network endpoints:
+- `POST /api/v1/segments` — admin/operator
+- `PATCH /api/v1/segments/{segment_id}` — admin/operator
+- `DELETE /api/v1/segments/{segment_id}` — admin only; archives, never hard-deletes
+- `GET /api/v1/segments` and `GET /api/v1/segments/{segment_id}` — read access
+- `POST /api/v1/users` and `GET /api/v1/users` — admin only
+- `GET /api/v1/audit-logs` — admin/operator
 
-```http
-POST /api/v1/segments
-X-Ingestion-Key: YOUR_INGESTION_KEY
-Content-Type: application/json
-```
-
-```json
-{
-  "name": "Allen Avenue",
-  "area": "Ikeja",
-  "road_class": "arterial",
-  "latitude": 6.6018,
-  "longitude": 3.3515
-}
-```
+Traffic ingestion remains separate from staff login and requires the server-side `X-Ingestion-Key`. Never expose this key in browser or mobile code. A production deployment should use separate revocable credentials for each trusted ingestion source.
 
 Submit an observation using the returned segment ID:
 
@@ -79,15 +87,11 @@ Content-Type: application/json
 }
 ```
 
-Useful read endpoints:
-- `GET /api/v1/segments`
-- `GET /api/v1/segments/map`
-- `GET /api/v1/segments/{segment_id}/traffic`
-- `GET /api/v1/segments/{segment_id}/history`
-- `GET /api/v1/traffic/summary`
+Useful read endpoints include `GET /api/v1/segments/map`, `GET /api/v1/segments/{segment_id}/traffic`, `GET /api/v1/segments/{segment_id}/history` and `GET /api/v1/traffic/summary`.
 
-## Important security boundary
-Write and ingestion endpoints currently use one shared development-stage ingestion key. This is not production user authentication. Do not put this key in frontend/browser code. Before a real pilot, implement individual accounts, role-based access, scoped source credentials, key rotation, audit trails, tenant isolation and appropriate retention controls. Do not submit personally identifying vehicle/driver data to this MVP. Traffic observations are operational data, not proof of an offence.
+## Security boundary
+
+This is an MVP authentication baseline, not yet a production identity platform. Use HTTPS, keep JWT and ingestion secrets private, rotate secrets, configure allowed dashboard origins, and add account lockout, MFA and session revocation before public rollout. Audit logs are append-only through the API, but database administrators can still alter them. Do not submit personally identifying vehicle/driver data. Traffic observations are operational data, not proof of an offence.
 
 ## Automated checks
 
