@@ -186,6 +186,42 @@ The dashboard's **Traffic flow intelligence** panel provides 6-hour, 24-hour, 3-
 
 **Important:** these analytics measure detected line crossings, not speed, queue length or road occupancy. A rise or fall in volume is not by itself proof of congestion. The congestion assessment remains explicitly `not_assessed` until calibrated speed/occupancy measurements are available. Alerts are operational prompts for human review, not enforcement evidence. No synthetic traffic records are generated to fill gaps.
 
+
+## Real-time congestion assessment and short-term prediction
+
+UrbanFlow separates measured congestion from camera vehicle counts. A camera's frame-level detections and directional line-crossing totals are never converted into speed or occupancy estimates.
+
+### Calibrate a road segment
+
+An administrator or operator can set a segment's validated free-flow reference in **Road network management** using the field **Validated free-flow speed (km/h)**. Leave this blank until field measurements have established a defensible reference for that specific segment. The API accepts the same field when creating or updating a segment:
+- `POST /api/v1/segments` and `PATCH /api/v1/segments/{segment_id}` — optional `free_flow_speed_kph`, constrained to values above 0 and at most 200 km/h.
+
+The reference is a calibration input, not a statutory speed limit. Do not copy a generic road-class value across Lagos roads without validation.
+
+### Current congestion
+
+- `GET /api/v1/traffic/congestion?window_minutes=30` — authenticated staff; returns an assessment for each active segment.
+- Uses the median of actual non-negative `average_speed_kph` observations in the requested rolling window.
+- Requires at least three speed observations across at least two populated 10-minute buckets.
+- Compares the measured median with the segment's configured free-flow reference. Initial ratio bands are: free-flow >=70%, moderate >=50%, heavy >=30%, severe below 30%.
+- A congested classification is only confirmed when at least two populated 10-minute buckets indicate congestion. Otherwise the status remains `insufficient_data`.
+- Segments without a configured reference are `not_calibrated`. Confidence and sample coverage are returned with each assessment.
+
+These are transparent initial screening bands, not validated Lagos-wide thresholds. Calibrate them against representative field data before operational use.
+
+### 30-minute speed outlook
+
+- `GET /api/v1/traffic/predictions?horizon_minutes=30` — authenticated staff; returns a per-segment trend extrapolation for 10–60 minutes.
+- Uses ordinary least-squares extrapolation over recent 10-minute median speed buckets.
+- Requires at least six real speed observations across three recent buckets. Otherwise the prediction is explicitly unavailable.
+- Returns the predicted speed, threshold band, sample coverage, trend and method explanation.
+
+This is a baseline trend indicator, not a machine-learning model, guaranteed prediction, journey-time estimate or route recommendation. Forecast quality must be evaluated against held-out corridor observations before operational reliance.
+
+### Supplying measured speed
+
+Trusted GPS devices or other validated traffic sensors can submit `average_speed_kph` through `POST /api/v1/device-ingest/observations` using their individual device credentials. The existing camera vision worker intentionally submits `average_speed_kph=null` because a single video frame and vehicle count do not establish road speed. No synthetic speed data is generated.
+
 ## Security boundary
 
 This is an MVP authentication baseline, not yet a production identity platform. Use HTTPS, keep JWT and ingestion secrets private, rotate secrets, configure allowed dashboard origins, and add account lockout, MFA and session revocation before public rollout. Audit logs are append-only through the API, but database administrators can still alter them. Do not submit personally identifying vehicle/driver data. Traffic observations are operational data, not proof of an offence.
