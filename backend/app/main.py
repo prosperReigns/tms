@@ -105,6 +105,7 @@ class UserCreate(BaseModel):
 
 
 class UserOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
     id: UUID
     email: EmailStr
     full_name: str
@@ -142,6 +143,7 @@ class SegmentUpdate(BaseModel):
 
 
 class SegmentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
     id: UUID
     name: str
     area: str | None
