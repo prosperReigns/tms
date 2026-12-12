@@ -172,3 +172,12 @@ td:first-child span{font-size:9px;color:#98a3ae}
 @media(max-width:700px){.camera-stream-form{align-items:stretch;flex-direction:column}.camera-stream-form button{width:100%}.camera-stream-config{max-width:100%;width:100%}}
 
 .camera-stream-state small{line-height:1.45}
+
+.counting-line-form { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border, #e5e9ef); }
+.counting-line-form > b { display: block; font-size: 12px; margin-bottom: 4px; }
+.counting-line-form > small { display: block; line-height: 1.45; }
+.counting-coordinates { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.counting-coordinates label { min-width: 0; }
+.flow-count-list { display: grid; gap: 4px; margin-top: 8px; }
+.flow-count-list b { font-size: 11px; }
+@media (max-width: 620px) { .counting-coordinates { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
