@@ -2,43 +2,48 @@
 
 UrbanFlow is a Lagos-focused traffic monitoring and intelligence platform.
 
-## MVP stack
-- Python 3.12 + FastAPI
-- PostgreSQL 16 + PostGIS
-- SQLAlchemy 2 + Alembic
-- Docker Compose
+## Technology
+- **Backend:** Python 3.12, FastAPI, SQLAlchemy
+- **Database:** PostgreSQL 16 + PostGIS
+- **Migrations:** Alembic
+- **Dashboard:** React 18 + TypeScript + Vite + Leaflet
+- **Local orchestration:** Docker Compose
 
-## Current backend capabilities
-- Register and list monitored road segments.
-- Store optional road-segment coordinates as PostGIS points (WGS84 / SRID 4326).
+## Current MVP capabilities
+- Register monitored road segments, optionally with WGS84 coordinates.
+- Store road locations as PostGIS points.
 - Ingest timestamped traffic observations.
-- Retrieve the latest condition for a road segment.
+- Retrieve the latest traffic condition for a segment.
 - Retrieve historical observations for a segment.
-- Retrieve a GeoJSON FeatureCollection of mapped road segments.
+- Retrieve a GeoJSON FeatureCollection for mapped segments.
 - Retrieve a latest-condition summary across monitored segments.
+- View the traffic summary, distribution, mapped locations and segment list in UrbanFlow Command.
 
-Traffic condition speed thresholds are provisional and must be calibrated using real measurements from the selected Lagos pilot corridor.
+Traffic speed thresholds are provisional and must be calibrated using real measurements from the selected Lagos pilot corridor.
 
-## Run locally
+## Run the complete application
 1. Install Docker Desktop (or Docker Engine with Compose).
-2. Copy the environment template and edit the credentials:
+2. Clone the repository and enter its directory.
+3. Copy the environment template:
    ```bash
    cp .env.example .env
    ```
-3. Start the services:
+4. Edit `.env`. Use a strong database password and a long random ingestion key.
+5. Start the stack:
    ```bash
    docker compose up --build
    ```
 
-The API container runs Alembic migrations before starting FastAPI.
+Open:
+- **UrbanFlow Command:** http://localhost:5173
+- **Backend API docs:** http://localhost:8000/docs
+- **Health check:** http://localhost:8000/health
 
-- API docs: http://localhost:8000/docs
-- Health: http://localhost:8000/health
-- GeoJSON map data: http://localhost:8000/api/v1/segments/map
+The API container waits for PostgreSQL, applies Alembic migrations, then starts FastAPI. The dashboard refreshes its traffic data every 30 seconds.
 
 ## API quick start
 
-Create a road segment with coordinates:
+Create a road segment:
 
 ```http
 POST /api/v1/segments
@@ -58,6 +63,12 @@ Content-Type: application/json
 
 Submit an observation using the returned segment ID:
 
+```http
+POST /api/v1/observations
+X-Ingestion-Key: YOUR_INGESTION_KEY
+Content-Type: application/json
+```
+
 ```json
 {
   "segment_id": "RETURNED-SEGMENT-UUID",
@@ -68,14 +79,15 @@ Submit an observation using the returned segment ID:
 }
 ```
 
-Send this to `POST /api/v1/observations` with the same `X-Ingestion-Key` header.
+Useful read endpoints:
+- `GET /api/v1/segments`
+- `GET /api/v1/segments/map`
+- `GET /api/v1/segments/{segment_id}/traffic`
+- `GET /api/v1/segments/{segment_id}/history`
+- `GET /api/v1/traffic/summary`
 
-## Security and scope
-Write/ingestion endpoints require the configured ingestion key. This is a development-stage service credential, not a replacement for production user authentication, role-based permissions, key rotation or tenant isolation. Do not expose the ingestion key in browser code. Do not submit personally identifying vehicle or driver data to this MVP. Traffic observations are operational data, not proof of an offence.
+## Important security boundary
+Write and ingestion endpoints currently use one shared development-stage ingestion key. This is not production user authentication. Do not put this key in frontend/browser code. Before a real pilot, implement individual accounts, role-based access, scoped source credentials, key rotation, audit trails, tenant isolation and appropriate retention controls. Do not submit personally identifying vehicle/driver data to this MVP. Traffic observations are operational data, not proof of an offence.
 
 ## Database migrations
-Migration files are in `backend/migrations/versions`. The service applies migrations at container startup. For a local migration command from the backend directory, ensure `DATABASE_URL` and `INGESTION_KEY` are set, then run:
-
-```bash
-alembic upgrade head
-```
+Migration scripts live in `backend/migrations/versions`. The container applies them at startup. Do not edit an already-applied migration; create a new revision for schema changes.
