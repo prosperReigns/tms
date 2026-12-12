@@ -255,3 +255,13 @@ def test_vehicle_detector_maps_letterboxed_boxes_back_to_source_frame():
     assert len(detections) == 1
     assert detections[0].y1 == 0
     assert detections[0].y2 == 100
+
+
+def test_vehicle_detector_rejects_incompatible_model_output():
+    detector = object.__new__(OnnxVehicleDetector)
+    detector.confidence_threshold = 0.35
+    detector.input_size = 640
+    detector.input_name = "images"
+    detector.session = FakeOnnxSession(np.zeros((1, 10, 20), dtype=np.float32))
+    with pytest.raises(ValueError, match="84 YOLOv8 COCO"):
+        detector.detect(np.zeros((640, 640, 3), dtype=np.uint8))
