@@ -13,7 +13,7 @@ UrbanFlow is a Lagos-focused traffic monitoring and intelligence platform.
 - Register, update, view and archive road segments with WGS84 coordinates.
 - Authenticate staff with short-lived JWT access tokens and Argon2 password hashes.
 - Enforce administrator/operator/analyst/viewer role boundaries.
-- Record management actions in an audit log.
+- Record management actions in an audit log.\n- Report road incidents with type, severity, occurrence time and WGS84 location.\n- Track incident response through reported, acknowledged, dispatched, on-scene, resolved and dismissed states.\n- Assign incidents to active administrators/operators and display active incident pins on the authenticated operations map.
 - Bootstrap the first administrator through a one-time command.
 - Store road locations as PostGIS points.
 - Ingest timestamped traffic observations.
@@ -55,7 +55,7 @@ docker compose exec api sh -c 'BOOTSTRAP_ADMIN_EMAIL=admin@your-organisation.exa
 
 Use a unique password. The command refuses to overwrite an existing account. Authenticate with `POST /api/v1/auth/login` using JSON containing `email` and `password`. Pass the returned token as `Authorization: Bearer TOKEN`. Access tokens expire after 30 minutes.
 
-Roles: **admin** manages users, segments and audit records; **operator** manages segments and views audit records; **analyst** and **viewer** have read access.
+Roles: **admin** manages users, segments, incidents and audit records; **operator** manages segments and incidents and views audit records; **analyst** and **viewer** have read access to incident records and their map. Incident reporting is an operational workflow, not an enforcement determination. Status changes are audited; resolved/dismissed incidents are excluded from the active incident map.
 
 ## API quick start
 
@@ -65,7 +65,7 @@ Road-network endpoints:
 - `DELETE /api/v1/segments/{segment_id}` — admin only; archives, never hard-deletes
 - `GET /api/v1/segments` and `GET /api/v1/segments/{segment_id}` — read access
 - `POST /api/v1/users` and `GET /api/v1/users` — admin only
-- `GET /api/v1/audit-logs` — admin/operator
+- `GET /api/v1/audit-logs` — admin/operator\n- `POST /api/v1/incidents` — admin/operator; report an incident with timezone-aware `occurred_at` and coordinates\n- `GET /api/v1/incidents` and `GET /api/v1/incidents/{incident_id}` — authenticated staff\n- `GET /api/v1/incidents/map` — authenticated GeoJSON of unresolved active incidents\n- `PATCH /api/v1/incidents/{incident_id}` — admin/operator; update status, severity, description or assignee
 
 Traffic ingestion remains separate from staff login and requires the server-side `X-Ingestion-Key`. Never expose this key in browser or mobile code. A production deployment should use separate revocable credentials for each trusted ingestion source.
 
