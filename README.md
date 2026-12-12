@@ -13,7 +13,10 @@ UrbanFlow is a Lagos-focused traffic monitoring and intelligence platform.
 - Register, update, view and archive road segments with WGS84 coordinates.
 - Authenticate staff with short-lived JWT access tokens and Argon2 password hashes.
 - Enforce administrator/operator/analyst/viewer role boundaries.
-- Record management actions in an audit log.\n- Report road incidents with type, severity, occurrence time and WGS84 location.\n- Track incident response through reported, acknowledged, dispatched, on-scene, resolved and dismissed states.\n- Assign incidents to active administrators/operators and display active incident pins on the authenticated operations map.
+- Record management actions in an audit log.
+- Report road incidents with type, severity, occurrence time and WGS84 location.
+- Track incident response through reported, acknowledged, dispatched, on-scene, resolved and dismissed states.
+- Assign incidents to active administrators/operators and display active incident pins on the authenticated operations map.
 - Bootstrap the first administrator through a one-time command.
 - Store road locations as PostGIS points.
 - Ingest timestamped traffic observations.
@@ -22,6 +25,9 @@ UrbanFlow is a Lagos-focused traffic monitoring and intelligence platform.
 - Retrieve a GeoJSON FeatureCollection for mapped segments.
 - Retrieve a latest-condition summary across monitored segments.
 - View the traffic summary, distribution, mapped locations and segment list in UrbanFlow Command.
+- Register camera and GPS devices against monitored road segments.
+- Issue individual device credentials, disable devices and rotate compromised credentials.
+- Receive authenticated device heartbeats and timestamped traffic observations; monitor last-seen status.
 
 Traffic speed thresholds are provisional and must be calibrated using real measurements from the selected Lagos pilot corridor.
 
@@ -65,7 +71,12 @@ Road-network endpoints:
 - `DELETE /api/v1/segments/{segment_id}` — admin only; archives, never hard-deletes
 - `GET /api/v1/segments` and `GET /api/v1/segments/{segment_id}` — read access
 - `POST /api/v1/users` and `GET /api/v1/users` — admin only
-- `GET /api/v1/audit-logs` — admin/operator\n- `POST /api/v1/incidents` — admin/operator; report an incident with timezone-aware `occurred_at` and coordinates\n- `GET /api/v1/incidents` and `GET /api/v1/incidents/{incident_id}` — authenticated staff\n- `GET /api/v1/incidents/map` — authenticated GeoJSON of unresolved active incidents\n- `GET /api/v1/incidents/assignees` — admin/operator; list eligible active response staff\n- `PATCH /api/v1/incidents/{incident_id}` — admin/operator; update status, severity, description or assignee
+- `GET /api/v1/audit-logs` — admin/operator
+- `POST /api/v1/incidents` — admin/operator; report an incident with timezone-aware `occurred_at` and coordinates
+- `GET /api/v1/incidents` and `GET /api/v1/incidents/{incident_id}` — authenticated staff
+- `GET /api/v1/incidents/map` — authenticated GeoJSON of unresolved active incidents
+- `GET /api/v1/incidents/assignees` — admin/operator; list eligible active response staff
+- `PATCH /api/v1/incidents/{incident_id}` — admin/operator; update status, severity, description or assignee
 
 Traffic ingestion remains separate from staff login and requires the server-side `X-Ingestion-Key`. Never expose this key in browser or mobile code. A production deployment should use separate revocable credentials for each trusted ingestion source.
 
@@ -88,6 +99,38 @@ Content-Type: application/json
 ```
 
 Useful read endpoints include `GET /api/v1/segments/map`, `GET /api/v1/segments/{segment_id}/traffic`, `GET /api/v1/segments/{segment_id}/history` and `GET /api/v1/traffic/summary`.
+
+## Camera and GPS device integration
+
+Administrators and operators can register devices from the **Devices** workspace in UrbanFlow Command. Each device is assigned to one active road segment and receives a unique credential. The full credential is returned only during registration or key rotation; the database stores only its SHA-256 hash. Copy it into the trusted device's secure configuration. If it is lost, rotate the credential and update the device.
+
+Device endpoints:
+- `POST /api/v1/devices` — admin/operator; register a camera or GPS tracker. Returns device metadata and a one-time `device_key`.
+- `GET /api/v1/devices` — authenticated staff; list device metadata and health timestamps (never returns credentials).
+- `PATCH /api/v1/devices/{device_id}` — admin/operator; enable or disable a device.
+- `POST /api/v1/devices/{device_id}/rotate-key` — admin/operator; revoke the previous credential and issue a new one-time key.
+- `POST /api/v1/device-ingest/heartbeat` — device authentication via `X-Device-Key`.
+- `POST /api/v1/device-ingest/observations` — device authentication via `X-Device-Key`; submits `observed_at`, `vehicle_count` and optional `average_speed_kph`. The device's registered segment and device type are attached server-side.
+
+Example device observation:
+
+```http
+POST /api/v1/device-ingest/observations
+X-Device-Key: uf_dev_YOUR_DEVICE_CREDENTIAL
+Content-Type: application/json
+```
+
+```json
+{
+  "observed_at": "2026-12-12T07:00:00Z",
+  "vehicle_count": 42,
+  "average_speed_kph": 18.5
+}
+```
+
+Send device credentials only over HTTPS. Store them in a protected device secret store, not source code, browser JavaScript or public mobile builds. A heartbeat updates last-seen time; an accepted observation also updates last-observation time. The dashboard labels a device online when it has checked in within the previous five minutes. This threshold is an initial operational default.
+
+This integration accepts structured telemetry and health signals. It does not yet connect RTSP/ONVIF video streams, run computer vision/ANPR, or decode proprietary GPS protocols. Those require per-vendor adapters, camera/network access, and a separately designed evidence/privacy workflow.
 
 ## Security boundary
 
