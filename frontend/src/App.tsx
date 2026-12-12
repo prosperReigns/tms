@@ -99,13 +99,16 @@ function App() {
   useEffect(() => {
     if (!token) { setCongestion(null); setPredictions(null); setIntelligenceError(""); return; }
     let cancelled = false;
-    setIntelligenceError("");
-    Promise.all([
-      request<CongestionResponse>("/api/v1/traffic/congestion?window_minutes=30", token),
-      request<PredictionResponse>("/api/v1/traffic/predictions?horizon_minutes=30", token),
-    ]).then(([c, p]) => { if (!cancelled) { setCongestion(c); setPredictions(p); } })
-      .catch((e) => { if (!cancelled) setIntelligenceError(e instanceof Error ? e.message : "Unable to load congestion intelligence."); });
-    return () => { cancelled = true; };
+    const refreshIntelligence = () => {
+      Promise.all([
+        request<CongestionResponse>("/api/v1/traffic/congestion?window_minutes=30", token),
+        request<PredictionResponse>("/api/v1/traffic/predictions?horizon_minutes=30", token),
+      ]).then(([c, p]) => { if (!cancelled) { setCongestion(c); setPredictions(p); setIntelligenceError(""); } })
+        .catch((e) => { if (!cancelled) setIntelligenceError(e instanceof Error ? e.message : "Unable to load congestion intelligence."); });
+    };
+    refreshIntelligence();
+    const interval = window.setInterval(refreshIntelligence, 30000);
+    return () => { cancelled = true; window.clearInterval(interval); };
   }, [token, analyticsRefresh]);
   const loadWorkspace = useCallback(async (section: "roads" | "users" | "audit" | "incidents" | "devices") => {
     if (!token) { setAuthOpen(true); return; }
