@@ -1,7 +1,7 @@
 """YOLOv8-style ONNX vehicle detector.
 
-Expected model output: [1, 4 + class_count, candidates] or
-[1, candidates, 4 + class_count], with COCO class ordering.
+Expected YOLOv8 COCO output: [1, 84, candidates] or
+[1, candidates, 84], with 80 COCO class scores.
 No model weights are bundled or downloaded automatically.
 """
 from dataclasses import dataclass
@@ -63,10 +63,10 @@ class OnnxVehicleDetector:
         if predictions.ndim != 3 or predictions.shape[0] != 1:
             raise ValueError("Unsupported ONNX output; expected a single-batch YOLO tensor")
         predictions = predictions[0]
-        if predictions.shape[0] in (84, 85):
+        if predictions.shape[0] == 84:
             predictions = predictions.T
-        if predictions.shape[1] < 8:
-            raise ValueError("Unsupported YOLO output; expected COCO class scores")
+        if predictions.shape[1] != 84:
+            raise ValueError("Unsupported model output; expected 84 YOLOv8 COCO values per candidate")
 
         boxes_by_class: dict[int, list[list[int]]] = {}
         scores_by_class: dict[int, list[float]] = {}
