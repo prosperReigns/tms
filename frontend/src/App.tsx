@@ -1,192 +1,96 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { MapContainer, TileLayer, CircleMarker, Popup, useMap } from "react-leaflet";
-import { Activity, AlertTriangle, ArrowDownRight, ArrowUpRight, CarFront, Clock3, Layers3, MapPin, Radio, RefreshCw, Search, ShieldCheck, Signal, TrafficCone } from "lucide-react";
+import { Activity, AlertTriangle, ArrowUpRight, CarFront, Clock3, Layers3, MapPin, Radio, RefreshCw, Search, ShieldCheck, Signal, TrafficCone, LogIn, LogOut, Plus, Users, ClipboardList, X } from "lucide-react";
 
 const API = import.meta.env.VITE_API_URL || "http://localhost:8000";
-
 type Condition = "free_flow" | "moderate" | "heavy" | "severe" | "unknown";
-type TrafficSegment = {
-  segment_id: string;
-  segment_name: string;
-  area: string | null;
-  condition: Condition;
-  average_speed_kph: number | null;
-  vehicle_count: number;
-  observed_at: string;
-};
-type Summary = {
-  monitored_segments: number;
-  conditions: Record<Condition, number>;
-  segments: TrafficSegment[];
-};
-type GeoFeature = {
-  type: "Feature";
-  geometry: { type: string; coordinates: number[] };
-  properties: { id: string; name: string; area: string | null };
-};
+type TrafficSegment = { segment_id: string; segment_name: string; area: string | null; condition: Condition; average_speed_kph: number | null; vehicle_count: number; observed_at: string };
+type Summary = { monitored_segments: number; conditions: Record<Condition, number>; segments: TrafficSegment[] };
+type GeoFeature = { type: "Feature"; geometry: { type: string; coordinates: number[] }; properties: { id: string; name: string; area: string | null } };
 type GeoCollection = { type: "FeatureCollection"; features: GeoFeature[] };
-
-const emptySummary: Summary = {
-  monitored_segments: 0,
-  conditions: { free_flow: 0, moderate: 0, heavy: 0, severe: 0, unknown: 0 },
-  segments: [],
-};
-
-const conditionLabels: Record<Condition, string> = {
-  free_flow: "Free flow",
-  moderate: "Moderate",
-  heavy: "Heavy",
-  severe: "Severe",
-  unknown: "No data",
-};
-
-function formatTime(value?: string) {
-  if (!value) return "No recent update";
-  return new Intl.DateTimeFormat("en-NG", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "short" }).format(new Date(value));
-}
-
-function FitLagos() {
-  const map = useMap();
-  useEffect(() => { map.setView([6.5244, 3.3792], 11); }, [map]);
-  return null;
-}
-
+type User = { id: string; email: string; full_name: string; role: "admin" | "operator" | "analyst" | "viewer"; is_active: boolean; created_at: string };
+type Segment = { id: string; name: string; area: string | null; road_class: string | null; is_active: boolean; created_at: string };
+type AuditEntry = { id: string; action: string; resource_type: string; resource_id: string | null; details: string | null; created_at: string; actor_user_id: string | null };
+type Auth = { access_token: string; token_type: string; expires_in: number; user: User };
+const emptySummary: Summary = { monitored_segments: 0, conditions: { free_flow: 0, moderate: 0, heavy: 0, severe: 0, unknown: 0 }, segments: [] };
+const conditionLabels: Record<Condition, string> = { free_flow: "Free flow", moderate: "Moderate", heavy: "Heavy", severe: "Severe", unknown: "No data" };
+function formatTime(value?: string) { if (!value) return "No recent update"; return new Intl.DateTimeFormat("en-NG", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "short" }).format(new Date(value)); }
+function FitLagos() { const map = useMap(); useEffect(() => { map.setView([6.5244, 3.3792], 11); }, [map]); return null; }
 function TrafficMap({ geo, segments }: { geo: GeoCollection; segments: TrafficSegment[] }) {
   const statusById = useMemo(() => new Map(segments.map((s) => [s.segment_id, s])), [segments]);
-  const colors: Record<Condition, string> = {
-    free_flow: "#16a879", moderate: "#e3a52f", heavy: "#ef783e", severe: "#e34f5f", unknown: "#8a98a9",
-  };
-  return (
-    <MapContainer center={[6.5244, 3.3792]} zoom={11} scrollWheelZoom className="traffic-map">
-      <FitLagos />
-      <TileLayer
-        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-        url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-      />
-      {geo.features.map((feature) => {
-        const [lng, lat] = feature.geometry.coordinates;
-        const item = statusById.get(feature.properties.id);
-        const condition = item?.condition ?? "unknown";
-        return (
-          <CircleMarker key={feature.properties.id} center={[lat, lng]} radius={9}
-            pathOptions={{ color: colors[condition], fillColor: colors[condition], fillOpacity: 0.88, weight: 2 }}>
-            <Popup>
-              <strong>{feature.properties.name}</strong><br />
-              {feature.properties.area || "Lagos"}<br />
-              {conditionLabels[condition]}{item?.average_speed_kph != null ? ` · ${item.average_speed_kph} km/h` : ""}
-            </Popup>
-          </CircleMarker>
-        );
-      })}
-    </MapContainer>
-  );
+  const colors: Record<Condition, string> = { free_flow: "#16a879", moderate: "#e3a52f", heavy: "#ef783e", severe: "#e34f5f", unknown: "#8a98a9" };
+  return <MapContainer center={[6.5244, 3.3792]} zoom={11} scrollWheelZoom className="traffic-map"><FitLagos /><TileLayer attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />{geo.features.map((feature) => { const [lng, lat] = feature.geometry.coordinates; const item = statusById.get(feature.properties.id); const condition = item?.condition ?? "unknown"; return <CircleMarker key={feature.properties.id} center={[lat, lng]} radius={9} pathOptions={{ color: colors[condition], fillColor: colors[condition], fillOpacity: .88, weight: 2 }}><Popup><strong>{feature.properties.name}</strong><br />{feature.properties.area || "Lagos"}<br />{conditionLabels[condition]}{item?.average_speed_kph != null ? ` · ${item.average_speed_kph} km/h` : ""}</Popup></CircleMarker>; })}</MapContainer>;
 }
-
+async function request<T>(path: string, token?: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  headers.set("Content-Type", "application/json");
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  const response = await fetch(`${API}${path}`, { ...init, headers });
+  if (!response.ok) { let message = `Request failed (${response.status})`; try { const body = await response.json(); message = body.detail || message; } catch { /* non-JSON response */ } throw new Error(message); }
+  if (response.status === 204) return undefined as T;
+  return response.json() as Promise<T>;
+}
 function App() {
   const [summary, setSummary] = useState<Summary>(emptySummary);
   const [geo, setGeo] = useState<GeoCollection>({ type: "FeatureCollection", features: [] });
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<"all" | Condition>("all");
+  const [loading, setLoading] = useState(true); const [error, setError] = useState("");
+  const [query, setQuery] = useState(""); const [filter, setFilter] = useState<"all" | Condition>("all");
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const [token, setToken] = useState(() => sessionStorage.getItem("urbanflow_token") || "");
+  const [user, setUser] = useState<User | null>(null);
+  const [authOpen, setAuthOpen] = useState(false); const [email, setEmail] = useState(""); const [password, setPassword] = useState("");
+  const [authError, setAuthError] = useState(""); const [busy, setBusy] = useState(false);
+  const [workspace, setWorkspace] = useState<"roads" | "users" | "audit" | null>(null);
+  const [segments, setSegments] = useState<Segment[]>([]); const [users, setUsers] = useState<User[]>([]); const [auditLogs, setAuditLogs] = useState<AuditEntry[]>([]);
+  const [segmentForm, setSegmentForm] = useState({ name: "", area: "", road_class: "", latitude: "", longitude: "" });
+  const [staffForm, setStaffForm] = useState({ full_name: "", email: "", password: "", role: "viewer" as User["role"] });
+  const [editingId, setEditingId] = useState<string | null>(null); const [workspaceError, setWorkspaceError] = useState(""); const [notice, setNotice] = useState("");
 
   const load = useCallback(async () => {
     setError("");
     try {
-      const [summaryResponse, mapResponse] = await Promise.all([
-        fetch(`${API}/api/v1/traffic/summary`),
-        fetch(`${API}/api/v1/segments/map`),
-      ]);
-      if (!summaryResponse.ok || !mapResponse.ok) throw new Error("The UrbanFlow API did not return a successful response.");
-      const [summaryData, mapData] = await Promise.all([summaryResponse.json(), mapResponse.json()]);
-      setSummary(summaryData);
-      setGeo(mapData);
-      setLastUpdated(new Date());
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to connect to the UrbanFlow API.");
-    } finally {
-      setLoading(false);
-    }
+      const [s, m] = await Promise.all([fetch(`${API}/api/v1/traffic/summary`), fetch(`${API}/api/v1/segments/map`)]);
+      if (!s.ok || !m.ok) throw new Error("The UrbanFlow API did not return a successful response.");
+      const [sd, md] = await Promise.all([s.json(), m.json()]); setSummary(sd); setGeo(md); setLastUpdated(new Date());
+    } catch (err) { setError(err instanceof Error ? err.message : "Unable to connect to the UrbanFlow API."); }
+    finally { setLoading(false); }
   }, []);
-
-  useEffect(() => {
-    void load();
-    const timer = window.setInterval(() => void load(), 30000);
-    return () => window.clearInterval(timer);
-  }, [load]);
-
-  const filtered = useMemo(() => summary.segments.filter((segment) => {
-    const matchesQuery = `${segment.segment_name} ${segment.area || ""}`.toLowerCase().includes(query.toLowerCase());
-    return matchesQuery && (filter === "all" || segment.condition === filter);
-  }), [summary.segments, query, filter]);
-
+  useEffect(() => { void load(); const timer = window.setInterval(() => void load(), 30000); return () => window.clearInterval(timer); }, [load]);
+  useEffect(() => { if (!token) { setUser(null); return; } request<User>("/api/v1/auth/me", token).then(setUser).catch(() => { sessionStorage.removeItem("urbanflow_token"); setToken(""); setUser(null); }); }, [token]);
+  const loadWorkspace = useCallback(async (section: "roads" | "users" | "audit") => {
+    if (!token) { setAuthOpen(true); return; }
+    setWorkspace(section); setWorkspaceError(""); setNotice("");
+    try {
+      if (section === "roads") setSegments(await request<Segment[]>("/api/v1/segments?include_archived=true&limit=500", token));
+      if (section === "users") setUsers(await request<User[]>("/api/v1/users", token));
+      if (section === "audit") setAuditLogs(await request<AuditEntry[]>("/api/v1/audit-logs?limit=100", token));
+    } catch (e) { setWorkspaceError(e instanceof Error ? e.message : "Unable to load this workspace."); }
+  }, [token]);
+  const login = async (e: React.FormEvent) => { e.preventDefault(); setBusy(true); setAuthError(""); try { const result = await request<Auth>("/api/v1/auth/login", undefined, { method: "POST", body: JSON.stringify({ email, password }) }); sessionStorage.setItem("urbanflow_token", result.access_token); setToken(result.access_token); setUser(result.user); setAuthOpen(false); setPassword(""); setNotice("Signed in successfully."); } catch (e) { setAuthError(e instanceof Error ? e.message : "Sign in failed."); } finally { setBusy(false); } };
+  const logout = () => { sessionStorage.removeItem("urbanflow_token"); setToken(""); setUser(null); setWorkspace(null); setNotice("You have been signed out."); };
+  const saveSegment = async (e: React.FormEvent) => { e.preventDefault(); setWorkspaceError(""); setNotice(""); setBusy(true); try { const body = { name: segmentForm.name, area: segmentForm.area || null, road_class: segmentForm.road_class || null, ...(segmentForm.latitude !== "" && segmentForm.longitude !== "" ? { latitude: Number(segmentForm.latitude), longitude: Number(segmentForm.longitude) } : {}) }; if (editingId) await request(`/api/v1/segments/${editingId}`, token, { method: "PATCH", body: JSON.stringify(body) }); else await request("/api/v1/segments", token, { method: "POST", body: JSON.stringify(body) }); setSegmentForm({ name: "", area: "", road_class: "", latitude: "", longitude: "" }); setEditingId(null); setNotice(editingId ? "Road segment updated." : "Road segment created."); await loadWorkspace("roads"); void load(); } catch (e) { setWorkspaceError(e instanceof Error ? e.message : "Unable to save road segment."); } finally { setBusy(false); } };
+  const archiveSegment = async (id: string) => { if (!window.confirm("Archive this road segment? It will no longer appear in active traffic monitoring.")) return; setWorkspaceError(""); try { await request(`/api/v1/segments/${id}`, token, { method: "DELETE" }); setNotice("Road segment archived."); await loadWorkspace("roads"); void load(); } catch (e) { setWorkspaceError(e instanceof Error ? e.message : "Unable to archive segment."); } };
+  const createStaff = async (e: React.FormEvent) => { e.preventDefault(); setBusy(true); setWorkspaceError(""); try { await request("/api/v1/users", token, { method: "POST", body: JSON.stringify(staffForm) }); setStaffForm({ full_name: "", email: "", password: "", role: "viewer" }); setNotice("Staff account created."); await loadWorkspace("users"); } catch (e) { setWorkspaceError(e instanceof Error ? e.message : "Unable to create account."); } finally { setBusy(false); } };
+  const filtered = useMemo(() => summary.segments.filter((s) => `${s.segment_name} ${s.area || ""}`.toLowerCase().includes(query.toLowerCase()) && (filter === "all" || s.condition === filter)), [summary.segments, query, filter]);
   const updatedLabel = lastUpdated ? lastUpdated.toLocaleTimeString("en-NG", { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "Waiting for API";
-
-  return (
-    <div className="app-shell">
-      <aside className="sidebar">
-        <div className="brand"><div className="brand-mark"><TrafficCone size={22} /></div><div><b>urbanflow</b><span>TRAFFIC INTELLIGENCE</span></div></div>
-        <div className="nav-caption">WORKSPACE</div>
-        <div className="nav-item active"><Layers3 size={18} /> Command overview</div>
-        <div className="nav-item"><MapPin size={18} /> Road network</div>
-        <div className="nav-item"><Activity size={18} /> Traffic analytics</div>
-        <div className="nav-item"><AlertTriangle size={18} /> Incidents <span className="nav-soon">NEXT</span></div>
-        <div className="sidebar-bottom"><div className="connection"><span className={error ? "dot offline" : "dot"} />{error ? "API disconnected" : "API connection"}</div><small>URBANFLOW MVP · LAGOS</small></div>
-      </aside>
-
-      <main className="main-content">
-        <header className="topbar">
-          <div><div className="eyebrow">LAGOS STATE / COMMAND CENTRE</div><h1>Traffic overview</h1></div>
-          <div className="top-actions"><div className="live-indicator"><span /> LIVE MONITORING</div><button className="refresh-button" onClick={() => void load()} disabled={loading}><RefreshCw size={15} className={loading ? "spin" : ""} /> Refresh</button></div>
-        </header>
-
-        {error && <div className="error-banner"><AlertTriangle size={17} /><div><b>Unable to load live traffic data</b><span>{error} Check that the API and database are running.</span></div><button onClick={() => void load()}>Retry</button></div>}
-
-        <section className="stat-grid">
-          <article className="stat-card"><div className="stat-top"><span>MONITORED ROAD SEGMENTS</span><MapPin size={17} /></div><div className="stat-value">{summary.monitored_segments}</div><div className="stat-foot"><span className="neutral-tag">Registered in system</span></div></article>
-          <article className="stat-card"><div className="stat-top"><span>HEAVY / SEVERE</span><AlertTriangle size={17} /></div><div className="stat-value">{summary.conditions.heavy + summary.conditions.severe}</div><div className="stat-foot"><span className="warning-tag">Requires attention</span></div></article>
-          <article className="stat-card"><div className="stat-top"><span>FREE FLOW</span><ArrowUpRight size={17} /></div><div className="stat-value">{summary.conditions.free_flow}</div><div className="stat-foot"><span className="success-tag">Normal movement</span></div></article>
-          <article className="stat-card"><div className="stat-top"><span>OBSERVATIONS</span><CarFront size={17} /></div><div className="stat-value">{summary.segments.reduce((total, item) => total + item.vehicle_count, 0).toLocaleString()}</div><div className="stat-foot"><span className="neutral-tag">Latest count per segment</span></div></article>
-        </section>
-
-        <section className="content-grid">
-          <article className="panel map-panel">
-            <div className="panel-heading"><div><h2>Live road network</h2><p>Traffic conditions across monitored locations</p></div><span className="map-chip"><Signal size={13} /> {geo.features.length} mapped</span></div>
-            <div className="map-wrap">
-              <TrafficMap geo={geo} segments={summary.segments} />
-              {geo.features.length === 0 && <div className="map-empty"><MapPin size={22} /><b>No mapped road segments yet</b><span>Add a segment with latitude and longitude to see it here.</span></div>}
-            </div>
-            <div className="map-legend">{(["free_flow", "moderate", "heavy", "severe", "unknown"] as Condition[]).map((c) => <span key={c}><i className={`legend-dot ${c}`} />{conditionLabels[c]}</span>)}</div>
-          </article>
-
-          <article className="panel distribution-panel">
-            <div className="panel-heading"><div><h2>Traffic distribution</h2><p>Latest condition by road segment</p></div><Activity size={18} className="muted-icon" /></div>
-            <div className="distribution-total"><b>{summary.monitored_segments}</b><span>monitored segments</span></div>
-            <div className="distribution-bars">
-              {(["free_flow", "moderate", "heavy", "severe", "unknown"] as Condition[]).map((c) => {
-                const count = summary.conditions[c] || 0;
-                const pct = summary.monitored_segments ? (count / summary.monitored_segments) * 100 : 0;
-                return <div className="bar-row" key={c}><div className="bar-label"><span>{conditionLabels[c]}</span><b>{count}</b></div><div className="bar-track"><div className={`bar-fill ${c}`} style={{ width: `${pct}%` }} /></div></div>;
-              })}
-            </div>
-            <div className="distribution-note"><ShieldCheck size={15} /> Conditions use provisional speed thresholds.</div>
-          </article>
-        </section>
-
-        <section className="panel segments-panel">
-          <div className="panel-heading segment-heading"><div><h2>Monitored road segments</h2><p>Latest available traffic observations</p></div><div className="updated-at"><Clock3 size={14} /> Updated {updatedLabel}</div></div>
-          <div className="table-tools"><div className="search-box"><Search size={16} /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search road or area..." /></div><select value={filter} onChange={(e) => setFilter(e.target.value as "all" | Condition)}><option value="all">All conditions</option><option value="free_flow">Free flow</option><option value="moderate">Moderate</option><option value="heavy">Heavy</option><option value="severe">Severe</option><option value="unknown">No data</option></select></div>
-          <div className="table-scroll"><table><thead><tr><th>ROAD / LOCATION</th><th>CONDITION</th><th>AVG. SPEED</th><th>VEHICLES</th><th>LAST OBSERVED</th></tr></thead><tbody>
-            {filtered.map((segment) => <tr key={segment.segment_id}><td><b>{segment.segment_name}</b><span>{segment.area || "Lagos"}</span></td><td><span className={`status-pill ${segment.condition}`}><i />{conditionLabels[segment.condition]}</span></td><td>{segment.average_speed_kph == null ? "—" : `${segment.average_speed_kph.toFixed(1)} km/h`}</td><td>{segment.vehicle_count.toLocaleString()}</td><td>{formatTime(segment.observed_at)}</td></tr>)}
-            {!loading && filtered.length === 0 && <tr><td colSpan={5} className="empty-row">{summary.segments.length === 0 ? "No traffic observations have been received yet." : "No segments match your search."}</td></tr>}
-          </tbody></table></div>
-          <div className="table-footer"><span>Showing {filtered.length} of {summary.monitored_segments} segments</span><span><Radio size={13} /> Auto-refreshes every 30 seconds</span></div>
-        </section>
-        <footer className="footer"><span>URBANFLOW COMMAND <b>0.1.0 MVP</b></span><span>Traffic intelligence for better movement.</span></footer>
-      </main>
-    </div>
-  );
+  const canManageRoads = user?.role === "admin" || user?.role === "operator";
+  return <div className="app-shell">
+    <aside className="sidebar"><div className="brand"><div className="brand-mark"><TrafficCone size={22} /></div><div><b>urbanflow</b><span>TRAFFIC INTELLIGENCE</span></div></div><div className="nav-caption">WORKSPACE</div><div className="nav-item active"><Layers3 size={18} /> Command overview</div><button className="nav-item nav-button" onClick={() => void loadWorkspace("roads")}><MapPin size={18} /> Road network</button><div className="nav-item"><Activity size={18} /> Traffic analytics</div>{user?.role === "admin" && <button className="nav-item nav-button" onClick={() => void loadWorkspace("users")}><Users size={18} /> Staff accounts</button>}{(user?.role === "admin" || user?.role === "operator") && <button className="nav-item nav-button" onClick={() => void loadWorkspace("audit")}><ClipboardList size={18} /> Audit trail</button>}<div className="nav-item"><AlertTriangle size={18} /> Incidents <span className="nav-soon">NEXT</span></div><div className="sidebar-bottom"><div className="connection"><span className={error ? "dot offline" : "dot"} />{error ? "API disconnected" : "API connection"}</div><small>URBANFLOW MVP · LAGOS</small></div></aside>
+    <main className="main-content"><header className="topbar"><div><div className="eyebrow">LAGOS STATE / COMMAND CENTRE</div><h1>Traffic overview</h1></div><div className="top-actions"><div className="live-indicator"><span /> LIVE MONITORING</div><button className="refresh-button" onClick={() => void load()} disabled={loading}><RefreshCw size={15} /> Refresh</button>{user ? <><span className="signed-user">{user.full_name} · {user.role}</span><button className="refresh-button" onClick={logout}><LogOut size={14} /> Sign out</button></> : <button className="refresh-button" onClick={() => setAuthOpen(true)}><LogIn size={14} /> Staff sign in</button>}</div></header>
+      {notice && <div className="success-banner">{notice}<button onClick={() => setNotice("")}>Dismiss</button></div>}
+      {error && <div className="error-banner"><AlertTriangle size={17} /><div><b>Unable to load live traffic data</b><span>{error} Check that the API and database are running.</span></div><button onClick={() => void load()}>Retry</button></div>}
+      <section className="stat-grid"><article className="stat-card"><div className="stat-top"><span>MONITORED ROAD SEGMENTS</span><MapPin size={17} /></div><div className="stat-value">{summary.monitored_segments}</div><div className="stat-foot"><span className="neutral-tag">Registered in system</span></div></article><article className="stat-card"><div className="stat-top"><span>HEAVY / SEVERE</span><AlertTriangle size={17} /></div><div className="stat-value">{summary.conditions.heavy + summary.conditions.severe}</div><div className="stat-foot"><span className="warning-tag">Requires attention</span></div></article><article className="stat-card"><div className="stat-top"><span>FREE FLOW</span><ArrowUpRight size={17} /></div><div className="stat-value">{summary.conditions.free_flow}</div><div className="stat-foot"><span className="success-tag">Normal movement</span></div></article><article className="stat-card"><div className="stat-top"><span>OBSERVATIONS</span><CarFront size={17} /></div><div className="stat-value">{summary.segments.reduce((n, s) => n + s.vehicle_count, 0).toLocaleString()}</div><div className="stat-foot"><span className="neutral-tag">Latest count per segment</span></div></article></section>
+      <section className="content-grid"><article className="panel map-panel"><div className="panel-heading"><div><h2>Live road network</h2><p>Traffic conditions across monitored locations</p></div><span className="map-chip"><Signal size={13} /> {geo.features.length} mapped</span></div><div className="map-wrap"><TrafficMap geo={geo} segments={summary.segments} />{geo.features.length === 0 && <div className="map-empty"><MapPin size={22} /><b>No mapped road segments yet</b><span>Add a segment with latitude and longitude to see it here.</span></div>}</div><div className="map-legend">{(["free_flow", "moderate", "heavy", "severe", "unknown"] as Condition[]).map((c) => <span key={c}><i className={`legend-dot ${c}`} />{conditionLabels[c]}</span>)}</div></article><article className="panel distribution-panel"><div className="panel-heading"><div><h2>Traffic distribution</h2><p>Latest condition by road segment</p></div><Activity size={18} className="muted-icon" /></div><div className="distribution-total"><b>{summary.monitored_segments}</b><span>monitored segments</span></div><div className="distribution-bars">{(["free_flow", "moderate", "heavy", "severe", "unknown"] as Condition[]).map((c) => { const count = summary.conditions[c] || 0; const pct = summary.monitored_segments ? count / summary.monitored_segments * 100 : 0; return <div className="bar-row" key={c}><div className="bar-label"><span>{conditionLabels[c]}</span><b>{count}</b></div><div className="bar-track"><div className={`bar-fill ${c}`} style={{ width: `${pct}%` }} /></div></div>; })}</div><div className="distribution-note"><ShieldCheck size={15} /> Conditions use provisional speed thresholds.</div></article></section>
+      <section className="panel segments-panel"><div className="panel-heading segment-heading"><div><h2>Monitored road segments</h2><p>Latest available traffic observations</p></div><div className="updated-at"><Clock3 size={14} /> Updated {updatedLabel}</div></div><div className="table-tools"><div className="search-box"><Search size={16} /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search road or area..." /></div><select value={filter} onChange={(e) => setFilter(e.target.value as "all" | Condition)}><option value="all">All conditions</option><option value="free_flow">Free flow</option><option value="moderate">Moderate</option><option value="heavy">Heavy</option><option value="severe">Severe</option><option value="unknown">No data</option></select></div><div className="table-scroll"><table><thead><tr><th>ROAD / LOCATION</th><th>CONDITION</th><th>AVG. SPEED</th><th>VEHICLES</th><th>LAST OBSERVED</th></tr></thead><tbody>{filtered.map((s) => <tr key={s.segment_id}><td><b>{s.segment_name}</b><span>{s.area || "Lagos"}</span></td><td><span className={`status-pill ${s.condition}`}><i />{conditionLabels[s.condition]}</span></td><td>{s.average_speed_kph == null ? "—" : `${s.average_speed_kph.toFixed(1)} km/h`}</td><td>{s.vehicle_count.toLocaleString()}</td><td>{formatTime(s.observed_at)}</td></tr>)}{!loading && filtered.length === 0 && <tr><td colSpan={5} className="empty-row">{summary.segments.length === 0 ? "No traffic observations have been received yet." : "No segments match your search."}</td></tr>}</tbody></table></div><div className="table-footer"><span>Showing {filtered.length} of {summary.monitored_segments} segments</span><span><Radio size={13} /> Auto-refreshes every 30 seconds</span></div></section>
+      <footer className="footer"><span>URBANFLOW COMMAND <b>0.2.0 MVP</b></span><span>Traffic intelligence for better movement.</span></footer>
+    </main>
+    {authOpen && <div className="modal-backdrop"><section className="workspace-modal auth-modal"><button className="modal-close" onClick={() => setAuthOpen(false)} aria-label="Close"><X size={18} /></button><h2>Staff sign in</h2><p>Use your UrbanFlow staff account to access operational tools.</p><form onSubmit={login} className="stack-form"><label>Email address<input type="email" required autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} /></label><label>Password<input type="password" required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} /></label>{authError && <div className="inline-error">{authError}</div>}<button className="primary-button" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button></form><small>Access is managed by your UrbanFlow administrator.</small></section></div>}
+    {workspace && <div className="modal-backdrop"><section className="workspace-modal"><div className="workspace-title"><div><div className="eyebrow">URBANFLOW OPERATIONS</div><h2>{workspace === "roads" ? "Road network management" : workspace === "users" ? "Staff accounts" : "Audit trail"}</h2><p>{workspace === "roads" ? "Register and maintain monitored road segments." : workspace === "users" ? "Create staff identities and assign least-privilege roles." : "Review recorded administrative actions."}</p></div><button className="modal-close" onClick={() => setWorkspace(null)} aria-label="Close"><X size={18} /></button></div>
+      {workspaceError && <div className="inline-error">{workspaceError}</div>}
+      {workspace === "roads" && <><form className="management-form" onSubmit={saveSegment}><label>Road / segment name<input required minLength={2} value={segmentForm.name} onChange={(e) => setSegmentForm({ ...segmentForm, name: e.target.value })} /></label><label>Area<input value={segmentForm.area} onChange={(e) => setSegmentForm({ ...segmentForm, area: e.target.value })} placeholder="e.g. Ikeja" /></label><label>Road class<input value={segmentForm.road_class} onChange={(e) => setSegmentForm({ ...segmentForm, road_class: e.target.value })} placeholder="e.g. arterial" /></label><label>Latitude<input type="number" step="any" min="-90" max="90" value={segmentForm.latitude} onChange={(e) => setSegmentForm({ ...segmentForm, latitude: e.target.value })} /></label><label>Longitude<input type="number" step="any" min="-180" max="180" value={segmentForm.longitude} onChange={(e) => setSegmentForm({ ...segmentForm, longitude: e.target.value })} /></label><div className="form-actions"><button className="primary-button" disabled={busy}>{editingId ? "Save changes" : "Add road segment"}</button>{editingId && <button type="button" className="secondary-button" onClick={() => { setEditingId(null); setSegmentForm({ name: "", area: "", road_class: "", latitude: "", longitude: "" }); }}>Cancel edit</button>}</div><small>Provide both coordinates to place the segment on the map; leave both blank for an unmapped record.</small></form><div className="management-list">{segments.map((s) => <div className="management-row" key={s.id}><div><b>{s.name}</b><span>{s.area || "Area not set"} · {s.road_class || "Class not set"} · {s.is_active ? "Active" : "Archived"}</span></div><div className="row-actions"><button className="secondary-button" onClick={() => { setEditingId(s.id); setSegmentForm({ name: s.name, area: s.area || "", road_class: s.road_class || "", latitude: "", longitude: "" }); }}>Edit</button>{user?.role === "admin" && s.is_active && <button className="danger-button" onClick={() => void archiveSegment(s.id)}>Archive</button>}</div></div>)}{segments.length === 0 && <p className="muted-copy">No road segments registered.</p>}</div></>}
+      {workspace === "users" && <><form className="management-form" onSubmit={createStaff}><label>Full name<input required minLength={2} value={staffForm.full_name} onChange={(e) => setStaffForm({ ...staffForm, full_name: e.target.value })} /></label><label>Email<input required type="email" value={staffForm.email} onChange={(e) => setStaffForm({ ...staffForm, email: e.target.value })} /></label><label>Temporary password (12+ characters)<input required minLength={12} type="password" value={staffForm.password} onChange={(e) => setStaffForm({ ...staffForm, password: e.target.value })} /></label><label>Role<select value={staffForm.role} onChange={(e) => setStaffForm({ ...staffForm, role: e.target.value as User["role"] })}><option value="viewer">Viewer</option><option value="analyst">Analyst</option><option value="operator">Operator</option><option value="admin">Administrator</option></select></label><button className="primary-button" disabled={busy}><Plus size={15} /> Create staff account</button><small>Share temporary credentials securely and require the staff member to change them through your approved account process.</small></form><div className="management-list">{users.map((u) => <div className="management-row" key={u.id}><div><b>{u.full_name}</b><span>{u.email} · {u.role} · {u.is_active ? "Active" : "Inactive"}</span></div></div>)}</div></>}
+      {workspace === "audit" && <div className="management-list">{auditLogs.map((a) => <div className="management-row" key={a.id}><div><b>{a.action}</b><span>{a.resource_type} · {a.resource_id || "—"} · {formatTime(a.created_at)}</span>{a.details && <small>{a.details}</small>}</div></div>)}{auditLogs.length === 0 && <p className="muted-copy">No audit events recorded yet.</p>}</div>}
+    </section></div>}
+  </div>;
 }
-
 export default App;
