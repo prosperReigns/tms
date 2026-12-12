@@ -65,7 +65,7 @@ Road-network endpoints:
 - `DELETE /api/v1/segments/{segment_id}` — admin only; archives, never hard-deletes
 - `GET /api/v1/segments` and `GET /api/v1/segments/{segment_id}` — read access
 - `POST /api/v1/users` and `GET /api/v1/users` — admin only
-- `GET /api/v1/audit-logs` — admin/operator\n- `POST /api/v1/incidents` — admin/operator; report an incident with timezone-aware `occurred_at` and coordinates\n- `GET /api/v1/incidents` and `GET /api/v1/incidents/{incident_id}` — authenticated staff\n- `GET /api/v1/incidents/map` — authenticated GeoJSON of unresolved active incidents\n- `PATCH /api/v1/incidents/{incident_id}` — admin/operator; update status, severity, description or assignee
+- `GET /api/v1/audit-logs` — admin/operator\n- `POST /api/v1/incidents` — admin/operator; report an incident with timezone-aware `occurred_at` and coordinates\n- `GET /api/v1/incidents` and `GET /api/v1/incidents/{incident_id}` — authenticated staff\n- `GET /api/v1/incidents/map` — authenticated GeoJSON of unresolved active incidents\n- `GET /api/v1/incidents/assignees` — admin/operator; list eligible active response staff\n- `PATCH /api/v1/incidents/{incident_id}` — admin/operator; update status, severity, description or assignee
 
 Traffic ingestion remains separate from staff login and requires the server-side `X-Ingestion-Key`. Never expose this key in browser or mobile code. A production deployment should use separate revocable credentials for each trusted ingestion source.
 
