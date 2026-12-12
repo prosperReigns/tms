@@ -62,7 +62,7 @@ function App() {
   }, []);
   useEffect(() => { void load(); const timer = window.setInterval(() => void load(), 30000); return () => window.clearInterval(timer); }, [load]);
   useEffect(() => { if (!token) { setUser(null); setIncidentPins([]); return; } request<User>("/api/v1/auth/me", token).then(setUser).catch(() => { sessionStorage.removeItem("urbanflow_token"); setToken(""); setUser(null); }); request<{ features: { properties: IncidentPin; geometry: { coordinates: [number, number] } }[] }>("/api/v1/incidents/map", token).then((data) => setIncidentPins(data.features.map((f) => ({ ...f.properties, longitude: f.geometry.coordinates[0], latitude: f.geometry.coordinates[1] })))).catch(() => setIncidentPins([])); }, [token]);
-  const loadWorkspace = useCallback(async (section: "roads" | "users" | "audit") => {
+  const loadWorkspace = useCallback(async (section: "roads" | "users" | "audit" | "incidents") => {
     if (!token) { setAuthOpen(true); return; }
     setWorkspace(section); setWorkspaceError(""); setNotice("");
     try {
