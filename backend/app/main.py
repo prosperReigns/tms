@@ -1,4 +1,6 @@
 from datetime import datetime, timedelta, timezone
+import hashlib
+import secrets
 import json
 from enum import Enum
 from hmac import compare_digest
@@ -100,6 +102,21 @@ class RoadSegment(Base):
     observations: Mapped[list["TrafficObservation"]] = relationship(back_populates="segment", cascade="all, delete-orphan")
 
 
+class Device(Base):
+    __tablename__ = "devices"
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    device_type: Mapped[str] = mapped_column(String(20), nullable=False)
+    external_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    segment_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("road_segments.id", ondelete="RESTRICT"), nullable=False)
+    key_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_observation_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class TrafficObservation(Base):
     __tablename__ = "traffic_observations"
     id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
@@ -108,6 +125,7 @@ class TrafficObservation(Base):
     vehicle_count: Mapped[int] = mapped_column(Integer, nullable=False)
     average_speed_kph: Mapped[float | None] = mapped_column(Float, nullable=True)
     source: Mapped[str] = mapped_column(String(40), nullable=False, default="manual")
+    device_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("devices.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     segment: Mapped[RoadSegment] = relationship(back_populates="observations")
 
@@ -216,6 +234,43 @@ class IncidentOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class DeviceCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=160)
+    device_type: str = Field(pattern="^(camera|gps)$")
+    external_id: str | None = Field(default=None, max_length=120)
+    segment_id: UUID
+
+
+class DeviceUpdate(BaseModel):
+    is_active: bool
+
+
+class DeviceOut(BaseModel):
+    id: UUID
+    name: str
+    device_type: str
+    external_id: str | None
+    segment_id: UUID
+    is_active: bool
+    last_seen_at: datetime | None
+    last_observation_at: datetime | None
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class DeviceObservationCreate(BaseModel):
+    observed_at: datetime
+    vehicle_count: int = Field(ge=0, le=100000)
+    average_speed_kph: float | None = Field(default=None, ge=0, le=250)
+
+    @model_validator(mode="after")
+    def observed_at_requires_timezone(self):
+        if self.observed_at.tzinfo is None:
+            raise ValueError("observed_at must include a timezone")
+        return self
+
+
 class ObservationCreate(BaseModel):
     segment_id: UUID
     observed_at: datetime
@@ -316,7 +371,7 @@ app.add_middleware(
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:8080"],
     allow_credentials=False,
     allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "Authorization", "X-Ingestion-Key"],
+    allow_headers=["Content-Type", "Authorization", "X-Ingestion-Key", "X-Device-Key"],
 )
 
 
@@ -516,6 +571,98 @@ def get_incident(incident_id: UUID, db=Depends(get_db), _actor: User = Depends(g
     if incident is None:
         raise HTTPException(status_code=404, detail="Incident not found")
     return incident
+
+
+def device_key_hash(raw_key: str) -> str:
+    return hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
+
+
+def authenticate_device(raw_key: str | None, db) -> Device:
+    if not raw_key:
+        raise HTTPException(status_code=401, detail="Device credential required")
+    device = db.scalar(select(Device).where(Device.key_hash == device_key_hash(raw_key)))
+    if device is None or not device.is_active:
+        raise HTTPException(status_code=401, detail="Invalid or disabled device credential")
+    return device
+
+
+@app.post("/api/v1/devices", status_code=201)
+def register_device(payload: DeviceCreate, db=Depends(get_db),
+                    actor: User = Depends(require_roles(UserRole.admin, UserRole.operator))):
+    segment = db.get(RoadSegment, payload.segment_id)
+    if segment is None or not segment.is_active:
+        raise HTTPException(status_code=404, detail="Active road segment not found")
+    if payload.external_id and db.scalar(select(Device).where(Device.external_id == payload.external_id)):
+        raise HTTPException(status_code=409, detail="A device with this external ID already exists")
+    raw_key = "uf_dev_" + secrets.token_urlsafe(36)
+    device = Device(**payload.model_dump(), key_hash=device_key_hash(raw_key), created_by=actor.id)
+    db.add(device)
+    db.flush()
+    audit(db, actor, "device.registered", "device", str(device.id),
+          {"device_type": device.device_type, "segment_id": str(device.segment_id)})
+    db.commit()
+    db.refresh(device)
+    return {"device": DeviceOut.model_validate(device), "device_key": raw_key}
+
+
+@app.get("/api/v1/devices", response_model=list[DeviceOut])
+def list_devices(db=Depends(get_db), _actor: User = Depends(get_current_user)):
+    return list(db.scalars(select(Device).order_by(Device.created_at.desc())))
+
+
+@app.patch("/api/v1/devices/{device_id}", response_model=DeviceOut)
+def update_device(device_id: UUID, payload: DeviceUpdate, db=Depends(get_db),
+                  actor: User = Depends(require_roles(UserRole.admin, UserRole.operator))):
+    device = db.get(Device, device_id)
+    if device is None:
+        raise HTTPException(status_code=404, detail="Device not found")
+    device.is_active = payload.is_active
+    audit(db, actor, "device.enabled" if payload.is_active else "device.disabled",
+          "device", str(device.id), {"is_active": payload.is_active})
+    db.commit()
+    db.refresh(device)
+    return device
+
+
+@app.post("/api/v1/devices/{device_id}/rotate-key")
+def rotate_device_key(device_id: UUID, db=Depends(get_db),
+                      actor: User = Depends(require_roles(UserRole.admin, UserRole.operator))):
+    device = db.get(Device, device_id)
+    if device is None:
+        raise HTTPException(status_code=404, detail="Device not found")
+    raw_key = "uf_dev_" + secrets.token_urlsafe(36)
+    device.key_hash = device_key_hash(raw_key)
+    audit(db, actor, "device.credential_rotated", "device", str(device.id))
+    db.commit()
+    return {"device_id": device.id, "device_key": raw_key}
+
+
+@app.post("/api/v1/device-ingest/heartbeat")
+def device_heartbeat(x_device_key: str | None = Header(default=None), db=Depends(get_db)):
+    device = authenticate_device(x_device_key, db)
+    device.last_seen_at = datetime.now(timezone.utc)
+    db.commit()
+    return {"status": "ok", "device_id": device.id, "server_time": device.last_seen_at}
+
+
+@app.post("/api/v1/device-ingest/observations", response_model=ObservationOut, status_code=201)
+def ingest_device_observation(payload: DeviceObservationCreate,
+                               x_device_key: str | None = Header(default=None), db=Depends(get_db)):
+    device = authenticate_device(x_device_key, db)
+    segment = db.get(RoadSegment, device.segment_id)
+    if segment is None or not segment.is_active:
+        raise HTTPException(status_code=409, detail="The device's assigned road segment is unavailable")
+    now = datetime.now(timezone.utc)
+    observation = TrafficObservation(segment_id=device.segment_id, observed_at=payload.observed_at,
+                                     vehicle_count=payload.vehicle_count,
+                                     average_speed_kph=payload.average_speed_kph,
+                                     source=device.device_type, device_id=device.id)
+    device.last_seen_at = now
+    device.last_observation_at = now
+    db.add(observation)
+    db.commit()
+    db.refresh(observation)
+    return observation
 
 
 @app.post("/api/v1/observations", response_model=ObservationOut, status_code=201)
