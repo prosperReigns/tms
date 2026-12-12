@@ -289,7 +289,7 @@ class CameraStreamCreate(BaseModel):
             address = ipaddress.ip_address(parsed.hostname)
         except ValueError:
             raise ValueError("Camera host must be a private IPv4 or IPv6 address")
-        if not address.is_private or address.is_loopback or address.is_link_local or address.is_multicast or address.is_unspecified:
+        if not address.is_private or address.is_loopback or address.is_link_local or address.is_multicast or address.is_unspecified or address.is_reserved:
             raise ValueError("Camera host must be a usable private-network address")
         if parsed.port is not None and not (1 <= parsed.port <= 65535):
             raise ValueError("Invalid camera stream port")
@@ -417,7 +417,7 @@ def segment_location_values(payload: SegmentCreate | SegmentUpdate) -> dict:
     return values
 
 
-app = FastAPI(title="UrbanFlow API", description="Lagos traffic intelligence and road operations API.", version="0.3.0")
+app = FastAPI(title="UrbanFlow API", description="Lagos traffic intelligence and road operations API.", version="0.4.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:8080"],
@@ -669,6 +669,12 @@ def update_device(device_id: UUID, payload: DeviceUpdate, db=Depends(get_db),
     if device is None:
         raise HTTPException(status_code=404, detail="Device not found")
     device.is_active = payload.is_active
+    if device.device_type == "camera":
+        stream = db.scalar(select(CameraStream).where(CameraStream.device_id == device.id))
+        if stream is not None:
+            stream.status = "pending" if payload.is_active else "disabled"
+            if not payload.is_active:
+                stream.last_error = "Camera device is disabled"
     audit(db, actor, "device.enabled" if payload.is_active else "device.disabled",
           "device", str(device.id), {"is_active": payload.is_active})
     db.commit()
