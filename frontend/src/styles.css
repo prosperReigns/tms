@@ -96,3 +96,40 @@ td:first-child span{font-size:9px;color:#98a3ae}
 .footer b{color:#718090;font-size:8px;margin-left:6px;letter-spacing:.5px}
 @media(max-width:1100px){.sidebar{width:205px}.main-content{margin-left:205px;padding:25px 22px}.stat-grid{grid-template-columns:repeat(2,1fr)}.content-grid{grid-template-columns:1fr}.map-wrap{height:320px}}
 @media(max-width:700px){.sidebar{position:static;width:auto;height:auto;padding:13px 16px}.brand{padding:0}.nav-caption,.nav-item,.sidebar-bottom{display:none}.main-content{margin:0;padding:20px 13px}.topbar{align-items:flex-start;gap:10px}.top-actions{gap:8px}.live-indicator{font-size:8px}.refresh-button{padding:8px}.stat-grid{gap:9px}.stat-card{padding:13px;min-height:112px}.stat-top{font-size:8px}.stat-value{font-size:25px}.panel{padding:14px}.map-wrap{height:280px}.map-legend{gap:10px}.table-tools{padding:0 13px 12px}.segment-heading{padding:0 13px}.updated-at{font-size:8px}.table-footer{padding:11px 13px}.footer{font-size:8px}.footer span:last-child{display:none}}
+
+
+/* Authenticated operations workspace */
+.nav-button{width:100%;border:0;background:transparent;text-align:left;cursor:pointer;font:inherit}
+.nav-button:hover{background:#1a2c3e;color:#fff}
+.signed-user{font-size:10px;color:#6f7f90;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.success-banner{display:flex;justify-content:space-between;align-items:center;background:#e9f7f1;border:1px solid #c8ebdc;color:#167a5b;border-radius:8px;padding:10px 13px;margin-bottom:16px;font-size:11px}
+.success-banner button{border:0;background:transparent;color:#167a5b;font-size:10px;font-weight:700;cursor:pointer}
+.modal-backdrop{position:fixed;inset:0;background:#101d2dcc;z-index:1200;display:flex;align-items:center;justify-content:center;padding:20px}
+.workspace-modal{position:relative;background:#fff;border-radius:13px;padding:24px;width:min(850px,100%);max-height:90vh;overflow:auto;box-shadow:0 20px 70px #07132155}
+.auth-modal{width:min(420px,100%)}
+.workspace-modal h2{font:800 20px 'Manrope',sans-serif;color:#1d2b3c;margin:0 0 5px}
+.workspace-modal p{font-size:11px;color:#83909e;margin-bottom:19px}
+.workspace-title{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:18px}
+.workspace-title p{margin:0}
+.modal-close{border:0;background:#f1f4f6;color:#627183;border-radius:7px;width:34px;height:34px;display:grid;place-items:center;cursor:pointer;flex-shrink:0}
+.stack-form,.management-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px;margin:18px 0;padding:16px;background:#f8fafb;border:1px solid #e9eef1;border-radius:9px}
+.stack-form{grid-template-columns:1fr;background:transparent;border:0;padding:0}
+.stack-form label,.management-form label{display:flex;flex-direction:column;gap:6px;font-size:10px;font-weight:700;color:#526174}
+.stack-form input,.management-form input,.management-form select{width:100%;border:1px solid #dce3e8;border-radius:6px;background:#fff;padding:10px;font-size:11px;color:#25364a;outline-color:#18a879}
+.primary-button,.secondary-button,.danger-button{display:inline-flex;align-items:center;justify-content:center;gap:7px;border:0;border-radius:6px;padding:10px 13px;font-size:10px;font-weight:700;cursor:pointer}
+.primary-button{background:#159b70;color:#fff}
+.primary-button:disabled{opacity:.6;cursor:wait}
+.secondary-button{background:#edf1f4;color:#536477}
+.danger-button{background:#fff0f0;color:#c34c54}
+.management-form>small,.auth-modal>small{grid-column:1/-1;color:#8794a1;font-size:9px;line-height:1.5}
+.form-actions{display:flex;gap:8px;align-items:center}
+.inline-error{background:#fff1ef;color:#a74437;border:1px solid #f1d1cb;padding:9px 11px;border-radius:6px;font-size:10px;margin:10px 0}
+.management-list{border:1px solid #e9eef1;border-radius:8px;overflow:hidden}
+.management-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 14px;border-bottom:1px solid #edf0f2}
+.management-row:last-child{border-bottom:0}
+.management-row>div:first-child{display:flex;flex-direction:column;gap:4px;min-width:0}
+.management-row b{font-size:11px;color:#2c3b4e}
+.management-row span,.management-row small{font-size:9px;color:#84919f;overflow-wrap:anywhere}
+.row-actions{display:flex;gap:6px;flex-shrink:0}
+.muted-copy{padding:18px;text-align:center;color:#8b98a5;font-size:10px}
+@media(max-width:700px){.top-actions{flex-wrap:wrap;justify-content:flex-end}.signed-user{display:none}.workspace-modal{padding:17px}.management-form{grid-template-columns:1fr}.management-row{align-items:flex-start}.row-actions{flex-direction:column}.modal-backdrop{padding:10px}}
