@@ -16,10 +16,12 @@ log = logging.getLogger("urbanflow.vision")
 def probe(stream_url: str) -> tuple[bool, str | None]:
     capture = None
     try:
-        capture = cv2.VideoCapture(stream_url, cv2.CAP_FFMPEG)
-        capture.set(cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 5000)
-        capture.set(cv2.CAP_PROP_READ_TIMEOUT_MSEC, 5000)
-        if not capture.isOpened():
+        capture = cv2.VideoCapture()
+        opened = capture.open(stream_url, cv2.CAP_FFMPEG, [
+            cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 5000,
+            cv2.CAP_PROP_READ_TIMEOUT_MSEC, 5000,
+        ])
+        if not opened or not capture.isOpened():
             return False, "Unable to open RTSP stream"
         ok, frame = capture.read()
         if not ok or frame is None or frame.size == 0:
