@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { MapContainer, TileLayer, CircleMarker, Popup, Polyline, useMap } from "react-leaflet";
-import { Activity, AlertTriangle, ArrowUpRight, CarFront, Clock3, Layers3, MapPin, Radio, RefreshCw, Search, ShieldCheck, Signal, TrafficCone, LogIn, LogOut, Plus, Users, ClipboardList, X, Camera } from "lucide-react";
+import { Activity, AlertTriangle, ArrowUpRight, CarFront, Clock3, Layers3, MapPin, Radio, RefreshCw, Search, ShieldCheck, Signal, TrafficCone, LogIn, LogOut, Plus, Users, ClipboardList, X, Camera, Navigation } from "lucide-react";
 
 const API = import.meta.env.VITE_API_URL || "http://localhost:8000";
 type Condition = "free_flow" | "moderate" | "heavy" | "severe" | "unknown";
