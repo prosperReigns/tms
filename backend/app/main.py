@@ -1,14 +1,16 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 from enum import Enum
 from hmac import compare_digest
 from uuid import UUID, uuid4
 
+import jwt
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pwdlib import PasswordHash
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from sqlalchemy import DateTime, Float, ForeignKey, Integer, String, func, select
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, func, select
 from geoalchemy2 import Geometry, WKTElement
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
@@ -18,17 +20,51 @@ from sqlalchemy import create_engine
 class Settings(BaseSettings):
     database_url: str
     ingestion_key: str
+    jwt_secret: str = "CHANGE-ME-BEFORE-DEPLOYMENT"
+    access_token_minutes: int = 30
     environment: str = "development"
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 
 settings = Settings()
+if settings.environment == "production" and settings.jwt_secret == "CHANGE-ME-BEFORE-DEPLOYMENT":
+    raise RuntimeError("JWT_SECRET must be set to a strong random value in production")
 engine = create_engine(settings.database_url, pool_pre_ping=True)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+password_hash = PasswordHash.recommended()
 
 
 class Base(DeclarativeBase):
     pass
+
+
+class UserRole(str, Enum):
+    admin = "admin"
+    operator = "operator"
+    analyst = "analyst"
+    viewer = "viewer"
+
+
+class User(Base):
+    __tablename__ = "users"
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    email: Mapped[str] = mapped_column(String(254), unique=True, nullable=False, index=True)
+    full_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    role: Mapped[str] = mapped_column(String(20), nullable=False, default=UserRole.viewer.value)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_logs"
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    actor_user_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    action: Mapped[str] = mapped_column(String(80), nullable=False)
+    resource_type: Mapped[str] = mapped_column(String(80), nullable=False)
+    resource_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    details: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class RoadSegment(Base):
@@ -38,6 +74,8 @@ class RoadSegment(Base):
     area: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
     road_class: Mapped[str | None] = mapped_column(String(50), nullable=True)
     location: Mapped[object | None] = mapped_column(Geometry("POINT", srid=4326), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     observations: Mapped[list["TrafficObservation"]] = relationship(back_populates="segment", cascade="all, delete-orphan")
 
@@ -54,6 +92,27 @@ class TrafficObservation(Base):
     segment: Mapped[RoadSegment] = relationship(back_populates="observations")
 
 
+class LoginIn(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=1, max_length=256)
+
+
+class UserCreate(BaseModel):
+    email: EmailStr
+    full_name: str = Field(min_length=2, max_length=160)
+    password: str = Field(min_length=12, max_length=128)
+    role: UserRole = UserRole.viewer
+
+
+class UserOut(BaseModel):
+    id: UUID
+    email: EmailStr
+    full_name: str
+    role: UserRole
+    is_active: bool
+    created_at: datetime
+
+
 class SegmentCreate(BaseModel):
     name: str = Field(min_length=2, max_length=180)
     area: str | None = Field(default=None, max_length=120)
@@ -68,12 +127,26 @@ class SegmentCreate(BaseModel):
         return self
 
 
+class SegmentUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=180)
+    area: str | None = Field(default=None, max_length=120)
+    road_class: str | None = Field(default=None, max_length=50)
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    longitude: float | None = Field(default=None, ge=-180, le=180)
+
+    @model_validator(mode="after")
+    def coordinates_must_be_paired(self):
+        if (self.latitude is None) != (self.longitude is None):
+            raise ValueError("latitude and longitude must be supplied together")
+        return self
+
+
 class SegmentOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
     id: UUID
     name: str
     area: str | None
     road_class: str | None
+    is_active: bool
     created_at: datetime
 
 
@@ -125,23 +198,59 @@ def get_db():
         db.close()
 
 
+def create_access_token(user: User) -> str:
+    now = datetime.now(timezone.utc)
+    payload = {"sub": str(user.id), "role": user.role, "iat": now, "exp": now + timedelta(minutes=settings.access_token_minutes)}
+    return jwt.encode(payload, settings.jwt_secret, algorithm="HS256")
+
+
+def get_current_user(authorization: str | None = Header(default=None), db=Depends(get_db)) -> User:
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Authentication required", headers={"WWW-Authenticate": "Bearer"})
+    token = authorization[7:].strip()
+    try:
+        payload = jwt.decode(token, settings.jwt_secret, algorithms=["HS256"])
+        user_id = UUID(payload["sub"])
+    except (jwt.InvalidTokenError, KeyError, ValueError):
+        raise HTTPException(status_code=401, detail="Invalid or expired access token", headers={"WWW-Authenticate": "Bearer"})
+    user = db.get(User, user_id)
+    if user is None or not user.is_active:
+        raise HTTPException(status_code=401, detail="User account is inactive or unavailable")
+    return user
+
+
+def require_roles(*roles: UserRole):
+    def dependency(user: User = Depends(get_current_user)):
+        if user.role not in {role.value for role in roles}:
+            raise HTTPException(status_code=403, detail="You do not have permission to perform this action")
+        return user
+    return dependency
+
+
 def require_ingestion_key(x_ingestion_key: str | None = Header(default=None)):
     if not x_ingestion_key or not compare_digest(x_ingestion_key, settings.ingestion_key):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid ingestion key")
+        raise HTTPException(status_code=401, detail="Invalid ingestion key")
 
 
-app = FastAPI(
-    title="UrbanFlow API",
-    description="MVP traffic observation and road-condition API for Lagos.",
-    version="0.2.0",
-)
+def audit(db, actor: User | None, action: str, resource_type: str, resource_id: str | None = None, details: dict | None = None):
+    db.add(AuditLog(actor_user_id=actor.id if actor else None, action=action, resource_type=resource_type,
+                    resource_id=resource_id, details=json.dumps(details) if details else None))
 
+
+def segment_location_values(payload: SegmentCreate | SegmentUpdate) -> dict:
+    values = payload.model_dump(exclude_unset=True, exclude={"latitude", "longitude"})
+    if payload.latitude is not None and payload.longitude is not None:
+        values["location"] = WKTElement(f"POINT({payload.longitude} {payload.latitude})", srid=4326)
+    return values
+
+
+app = FastAPI(title="UrbanFlow API", description="Lagos traffic intelligence and road operations API.", version="0.3.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:8080"],
     allow_credentials=False,
-    allow_methods=["GET", "POST", "OPTIONS"],
-    allow_headers=["Content-Type", "X-Ingestion-Key"],
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization", "X-Ingestion-Key"],
 )
 
 
@@ -151,37 +260,111 @@ def health(db=Depends(get_db)):
     return {"status": "ok", "service": "urbanflow-api", "timestamp": datetime.now(timezone.utc)}
 
 
+@app.post("/api/v1/auth/login")
+def login(payload: LoginIn, db=Depends(get_db)):
+    user = db.scalar(select(User).where(func.lower(User.email) == payload.email.lower()))
+    if user is None or not user.is_active or not password_hash.verify(payload.password, user.password_hash):
+        raise HTTPException(status_code=401, detail="Incorrect email or password")
+    return {"access_token": create_access_token(user), "token_type": "bearer", "expires_in": settings.access_token_minutes * 60,
+            "user": UserOut.model_validate(user)}
+
+
+@app.get("/api/v1/auth/me", response_model=UserOut)
+def current_user(user: User = Depends(get_current_user)):
+    return user
+
+
+@app.post("/api/v1/users", response_model=UserOut, status_code=201)
+def create_user(payload: UserCreate, db=Depends(get_db), actor: User = Depends(require_roles(UserRole.admin))):
+    email = payload.email.lower()
+    if db.scalar(select(User).where(func.lower(User.email) == email)):
+        raise HTTPException(status_code=409, detail="A user with this email already exists")
+    user = User(email=email, full_name=payload.full_name, password_hash=password_hash.hash(payload.password), role=payload.role.value)
+    db.add(user)
+    db.flush()
+    audit(db, actor, "user.created", "user", str(user.id), {"email": email, "role": user.role})
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+@app.get("/api/v1/users", response_model=list[UserOut])
+def list_users(db=Depends(get_db), _actor: User = Depends(require_roles(UserRole.admin))):
+    return list(db.scalars(select(User).order_by(User.created_at.desc())))
+
+
+@app.get("/api/v1/audit-logs")
+def list_audit_logs(limit: int = Query(default=100, ge=1, le=500), db=Depends(get_db),
+                    _actor: User = Depends(require_roles(UserRole.admin, UserRole.operator))):
+    rows = db.scalars(select(AuditLog).order_by(AuditLog.created_at.desc()).limit(limit))
+    return [{"id": row.id, "actor_user_id": row.actor_user_id, "action": row.action,
+             "resource_type": row.resource_type, "resource_id": row.resource_id,
+             "details": row.details, "created_at": row.created_at} for row in rows]
+
+
 @app.post("/api/v1/segments", response_model=SegmentOut, status_code=201)
-def create_segment(payload: SegmentCreate, db=Depends(get_db), _=Depends(require_ingestion_key)):
-    values = payload.model_dump(exclude={"latitude", "longitude"})
-    if payload.latitude is not None and payload.longitude is not None:
-        values["location"] = WKTElement(f"POINT({payload.longitude} {payload.latitude})", srid=4326)
-    segment = RoadSegment(**values)
+def create_segment(payload: SegmentCreate, db=Depends(get_db), actor: User = Depends(require_roles(UserRole.admin, UserRole.operator))):
+    segment = RoadSegment(**segment_location_values(payload))
     db.add(segment)
+    db.flush()
+    audit(db, actor, "segment.created", "road_segment", str(segment.id), {"name": segment.name})
     db.commit()
     db.refresh(segment)
     return segment
 
 
 @app.get("/api/v1/segments", response_model=list[SegmentOut])
-def list_segments(
-    area: str | None = None,
-    limit: int = Query(default=100, ge=1, le=500),
-    offset: int = Query(default=0, ge=0),
-    db=Depends(get_db),
-):
+def list_segments(area: str | None = None, include_archived: bool = False,
+                  limit: int = Query(default=100, ge=1, le=500), offset: int = Query(default=0, ge=0), db=Depends(get_db)):
     stmt = select(RoadSegment).order_by(RoadSegment.name).limit(limit).offset(offset)
     if area:
         stmt = stmt.where(RoadSegment.area.ilike(f"%{area}%"))
+    if not include_archived:
+        stmt = stmt.where(RoadSegment.is_active.is_(True))
     return list(db.scalars(stmt))
+
+
+@app.get("/api/v1/segments/{segment_id}", response_model=SegmentOut)
+def get_segment(segment_id: UUID, db=Depends(get_db)):
+    segment = db.get(RoadSegment, segment_id)
+    if segment is None:
+        raise HTTPException(status_code=404, detail="Road segment not found")
+    return segment
+
+
+@app.patch("/api/v1/segments/{segment_id}", response_model=SegmentOut)
+def update_segment(segment_id: UUID, payload: SegmentUpdate, db=Depends(get_db),
+                   actor: User = Depends(require_roles(UserRole.admin, UserRole.operator))):
+    segment = db.get(RoadSegment, segment_id)
+    if segment is None:
+        raise HTTPException(status_code=404, detail="Road segment not found")
+    for key, value in segment_location_values(payload).items():
+        setattr(segment, key, value)
+    audit(db, actor, "segment.updated", "road_segment", str(segment.id), payload.model_dump(exclude_unset=True))
+    db.commit()
+    db.refresh(segment)
+    return segment
+
+
+@app.delete("/api/v1/segments/{segment_id}", status_code=204)
+def archive_segment(segment_id: UUID, db=Depends(get_db), actor: User = Depends(require_roles(UserRole.admin))):
+    segment = db.get(RoadSegment, segment_id)
+    if segment is None:
+        raise HTTPException(status_code=404, detail="Road segment not found")
+    if segment.is_active:
+        segment.is_active = False
+        audit(db, actor, "segment.archived", "road_segment", str(segment.id), {"name": segment.name})
+        db.commit()
+    return None
 
 
 @app.post("/api/v1/observations", response_model=ObservationOut, status_code=201)
 def create_observation(payload: ObservationCreate, db=Depends(get_db), _=Depends(require_ingestion_key)):
     if payload.observed_at.tzinfo is None:
         raise HTTPException(status_code=422, detail="observed_at must include a timezone")
-    if db.get(RoadSegment, payload.segment_id) is None:
-        raise HTTPException(status_code=404, detail="Road segment not found")
+    segment = db.get(RoadSegment, payload.segment_id)
+    if segment is None or not segment.is_active:
+        raise HTTPException(status_code=404, detail="Active road segment not found")
     observation = TrafficObservation(**payload.model_dump())
     db.add(observation)
     db.commit()
@@ -194,33 +377,20 @@ def segment_traffic(segment_id: UUID, db=Depends(get_db)):
     segment = db.get(RoadSegment, segment_id)
     if segment is None:
         raise HTTPException(status_code=404, detail="Road segment not found")
-    latest = db.scalar(
-        select(TrafficObservation)
-        .where(TrafficObservation.segment_id == segment_id)
-        .order_by(TrafficObservation.observed_at.desc(), TrafficObservation.created_at.desc())
-        .limit(1)
-    )
+    latest = db.scalar(select(TrafficObservation).where(TrafficObservation.segment_id == segment_id)
+                        .order_by(TrafficObservation.observed_at.desc(), TrafficObservation.created_at.desc()).limit(1))
     if latest is None:
         return {"segment_id": segment_id, "segment_name": segment.name, "condition": Condition.unknown, "latest_observation": None}
-    return {
-        "segment_id": segment_id,
-        "segment_name": segment.name,
-        "condition": classify(latest.average_speed_kph),
-        "latest_observation": ObservationOut.model_validate(latest),
-    }
+    return {"segment_id": segment_id, "segment_name": segment.name, "condition": classify(latest.average_speed_kph),
+            "latest_observation": ObservationOut.model_validate(latest)}
 
 
 @app.get("/api/v1/segments/{segment_id}/history", response_model=list[ObservationOut])
-def segment_history(
-    segment_id: UUID,
-    since: datetime | None = None,
-    until: datetime | None = None,
-    limit: int = Query(default=100, ge=1, le=1000),
-    db=Depends(get_db),
-):
+def segment_history(segment_id: UUID, since: datetime | None = None, until: datetime | None = None,
+                   limit: int = Query(default=100, ge=1, le=1000), db=Depends(get_db)):
     if db.get(RoadSegment, segment_id) is None:
         raise HTTPException(status_code=404, detail="Road segment not found")
-    if since and since.tzinfo is None or until and until.tzinfo is None:
+    if (since and since.tzinfo is None) or (until and until.tzinfo is None):
         raise HTTPException(status_code=422, detail="since and until must include timezone offsets")
     if since and until and since > until:
         raise HTTPException(status_code=422, detail="since must be earlier than until")
@@ -229,53 +399,27 @@ def segment_history(
         stmt = stmt.where(TrafficObservation.observed_at >= since)
     if until:
         stmt = stmt.where(TrafficObservation.observed_at <= until)
-    stmt = stmt.order_by(TrafficObservation.observed_at.desc()).limit(limit)
-    return list(db.scalars(stmt))
+    return list(db.scalars(stmt.order_by(TrafficObservation.observed_at.desc()).limit(limit)))
 
 
 @app.get("/api/v1/segments/map")
 def segments_map(db=Depends(get_db)):
-    rows = db.execute(
-        select(
-            RoadSegment.id,
-            RoadSegment.name,
-            RoadSegment.area,
-            func.ST_AsGeoJSON(RoadSegment.location).label("geometry"),
-        ).where(RoadSegment.location.is_not(None))
-    ).all()
-    return {
-        "type": "FeatureCollection",
-        "features": [
-            {
-                "type": "Feature",
-                "geometry": json.loads(row.geometry),
-                "properties": {"id": str(row.id), "name": row.name, "area": row.area},
-            }
-            for row in rows
-        ],
-    }
+    rows = db.execute(select(RoadSegment.id, RoadSegment.name, RoadSegment.area,
+                             func.ST_AsGeoJSON(RoadSegment.location).label("geometry"))
+                      .where(RoadSegment.location.is_not(None), RoadSegment.is_active.is_(True))).all()
+    return {"type": "FeatureCollection", "features": [
+        {"type": "Feature", "geometry": json.loads(row.geometry),
+         "properties": {"id": str(row.id), "name": row.name, "area": row.area}} for row in rows]}
 
 
 @app.get("/api/v1/traffic/summary")
 def traffic_summary(db=Depends(get_db)):
-    latest_ids = (
-        select(
-            TrafficObservation.segment_id,
-            func.max(TrafficObservation.observed_at).label("latest_at"),
-        )
-        .group_by(TrafficObservation.segment_id)
-        .subquery()
-    )
-    rows = db.execute(
-        select(RoadSegment, TrafficObservation)
-        .join(latest_ids, latest_ids.c.segment_id == RoadSegment.id)
-        .join(
-            TrafficObservation,
-            (TrafficObservation.segment_id == RoadSegment.id)
-            & (TrafficObservation.observed_at == latest_ids.c.latest_at),
-        )
-    ).all()
-    # Resolve equal observation timestamps deterministically in Python.
+    latest_ids = select(TrafficObservation.segment_id, func.max(TrafficObservation.observed_at).label("latest_at")).group_by(TrafficObservation.segment_id).subquery()
+    rows = db.execute(select(RoadSegment, TrafficObservation)
+                      .join(latest_ids, latest_ids.c.segment_id == RoadSegment.id)
+                      .join(TrafficObservation, (TrafficObservation.segment_id == RoadSegment.id) &
+                            (TrafficObservation.observed_at == latest_ids.c.latest_at))
+                      .where(RoadSegment.is_active.is_(True))).all()
     newest_by_segment = {}
     for segment, observation in rows:
         current = newest_by_segment.get(segment.id)
@@ -286,13 +430,7 @@ def traffic_summary(db=Depends(get_db)):
     for segment, observation in newest_by_segment.values():
         condition = classify(observation.average_speed_kph)
         counts[condition.value] += 1
-        items.append({
-            "segment_id": segment.id,
-            "segment_name": segment.name,
-            "area": segment.area,
-            "condition": condition,
-            "average_speed_kph": observation.average_speed_kph,
-            "vehicle_count": observation.vehicle_count,
-            "observed_at": observation.observed_at,
-        })
+        items.append({"segment_id": segment.id, "segment_name": segment.name, "area": segment.area,
+                      "condition": condition, "average_speed_kph": observation.average_speed_kph,
+                      "vehicle_count": observation.vehicle_count, "observed_at": observation.observed_at})
     return {"monitored_segments": len(items), "conditions": counts, "segments": items}
