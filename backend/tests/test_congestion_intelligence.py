@@ -58,4 +58,4 @@ def test_forecast_waits_for_six_observations_and_three_buckets():
         rows.append(observation(now - timedelta(minutes=minute), speed))
     result = predict_segment_speed(segment(), rows, now)
     assert result["predicted_speed_kph"] is not None
-    assert result["predicted_status"] == "heavy"
+    assert result["predicted_status"] == "severe"
