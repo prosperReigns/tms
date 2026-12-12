@@ -4,6 +4,7 @@ os.environ.setdefault("DATABASE_URL", "postgresql+psycopg2://urbanflow:urbanflow
 os.environ.setdefault("INGESTION_KEY", "unit-test-ingestion-key")
 
 import pytest
+import numpy as np
 from pydantic import ValidationError
 
 from app.main import Condition, ObservationCreate, SegmentCreate, classify
@@ -188,3 +189,54 @@ def test_camera_stream_accepts_private_rtsp_url():
 def test_camera_stream_rejects_non_private_or_unsupported_endpoint(stream_url):
     with pytest.raises(ValidationError):
         CameraStreamCreate(stream_url=stream_url)
+
+
+from app.vision_detection import OnnxVehicleDetector
+
+
+class FakeOnnxSession:
+    def __init__(self, output):
+        self.output = output
+
+    def run(self, _outputs, _inputs):
+        return [self.output]
+
+
+def make_yolo_output(rows):
+    return np.asarray(rows, dtype=np.float32)[None, :, :]
+
+
+def test_vehicle_detector_returns_only_coco_vehicle_classes():
+    rows = np.zeros((3, 84), dtype=np.float32)
+    rows[:, :4] = [320, 320, 100, 80]
+    rows[0, 4 + 2] = 0.91  # car
+    rows[1, 4 + 3] = 0.82  # motorcycle
+    rows[2, 4 + 0] = 0.99  # person: deliberately excluded
+    detector = object.__new__(OnnxVehicleDetector)
+    detector.confidence_threshold = 0.35
+    detector.input_size = 640
+    detector.input_name = "images"
+    detector.session = FakeOnnxSession(make_yolo_output(rows))
+    detections = detector.detect(np.zeros((640, 640, 3), dtype=np.uint8))
+    assert [item.label for item in detections] == ["car", "motorcycle"]
+    assert detections[0].confidence == pytest.approx(0.91)
+
+
+def test_vehicle_detector_supports_channel_first_yolo_output():
+    rows = np.zeros((84, 2), dtype=np.float32)
+    rows[:4, :] = np.asarray([[320, 320], [320, 320], [100, 100], [80, 80]])
+    rows[4 + 7, 0] = 0.88
+    rows[4 + 5, 1] = 0.77
+    detector = object.__new__(OnnxVehicleDetector)
+    detector.confidence_threshold = 0.35
+    detector.input_size = 640
+    detector.input_name = "images"
+    detector.session = FakeOnnxSession(rows[None, :, :])
+    detections = detector.detect(np.zeros((640, 640, 3), dtype=np.uint8))
+    assert {item.label for item in detections} == {"truck", "bus"}
+
+
+def test_vehicle_detector_rejects_empty_frame():
+    detector = object.__new__(OnnxVehicleDetector)
+    with pytest.raises(ValueError, match="non-empty"):
+        detector.detect(np.zeros((0, 0, 3), dtype=np.uint8))
