@@ -4,9 +4,10 @@ from hmac import compare_digest
 from uuid import UUID, uuid4
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, status
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import DateTime, Float, ForeignKey, Integer, String, func, select
+from geoalchemy2 import Geometry, WKTElement
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
 from sqlalchemy import create_engine
@@ -34,6 +35,7 @@ class RoadSegment(Base):
     name: Mapped[str] = mapped_column(String(180), nullable=False, index=True)
     area: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
     road_class: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    location: Mapped[object | None] = mapped_column(Geometry("POINT", srid=4326), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     observations: Mapped[list["TrafficObservation"]] = relationship(back_populates="segment", cascade="all, delete-orphan")
 
@@ -54,6 +56,14 @@ class SegmentCreate(BaseModel):
     name: str = Field(min_length=2, max_length=180)
     area: str | None = Field(default=None, max_length=120)
     road_class: str | None = Field(default=None, max_length=50)
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    longitude: float | None = Field(default=None, ge=-180, le=180)
+
+    @model_validator(mode="after")
+    def coordinates_must_be_paired(self):
+        if (self.latitude is None) != (self.longitude is None):
+            raise ValueError("latitude and longitude must be supplied together")
+        return self
 
 
 class SegmentOut(BaseModel):
@@ -133,7 +143,10 @@ def health(db=Depends(get_db)):
 
 @app.post("/api/v1/segments", response_model=SegmentOut, status_code=201)
 def create_segment(payload: SegmentCreate, db=Depends(get_db), _=Depends(require_ingestion_key)):
-    segment = RoadSegment(**payload.model_dump())
+    values = payload.model_dump(exclude={"latitude", "longitude"})
+    if payload.latitude is not None and payload.longitude is not None:
+        values["location"] = WKTElement(f"POINT({payload.longitude} {payload.latitude})", srid=4326)
+    segment = RoadSegment(**values)
     db.add(segment)
     db.commit()
     db.refresh(segment)
@@ -208,6 +221,29 @@ def segment_history(
         stmt = stmt.where(TrafficObservation.observed_at <= until)
     stmt = stmt.order_by(TrafficObservation.observed_at.desc()).limit(limit)
     return list(db.scalars(stmt))
+
+
+@app.get("/api/v1/segments/map")
+def segments_map(db=Depends(get_db)):
+    rows = db.execute(
+        select(
+            RoadSegment.id,
+            RoadSegment.name,
+            RoadSegment.area,
+            func.ST_AsGeoJSON(RoadSegment.location).label("geometry"),
+        ).where(RoadSegment.location.is_not(None))
+    ).all()
+    return {
+        "type": "FeatureCollection",
+        "features": [
+            {
+                "type": "Feature",
+                "geometry": __import__("json").loads(row.geometry),
+                "properties": {"id": str(row.id), "name": row.name, "area": row.area},
+            }
+            for row in rows
+        ],
+    }
 
 
 @app.get("/api/v1/traffic/summary")
