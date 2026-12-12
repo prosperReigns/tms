@@ -12,7 +12,8 @@ type User = { id: string; email: string; full_name: string; role: "admin" | "ope
 type Segment = { id: string; name: string; area: string | null; road_class: string | null; is_active: boolean; created_at: string };
 type AuditEntry = { id: string; action: string; resource_type: string; resource_id: string | null; details: string | null; created_at: string; actor_user_id: string | null };
 type Incident = { id: string; title: string; description: string | null; incident_type: string; severity: string; status: string; latitude: number; longitude: number; segment_id: string | null; reported_by: string; assigned_to: string | null; occurred_at: string; created_at: string; updated_at: string; resolved_at: string | null };
-type IncidentPin = { id: string; title: string; incident_type: string; severity: string; status: string; latitude: number; longitude: number; created_at: string };\ntype Assignee = { id: string; full_name: string; role: "admin" | "operator" };
+type IncidentPin = { id: string; title: string; incident_type: string; severity: string; status: string; latitude: number; longitude: number; created_at: string };
+type Assignee = { id: string; full_name: string; role: "admin" | "operator" };
 type Auth = { access_token: string; token_type: string; expires_in: number; user: User };
 const emptySummary: Summary = { monitored_segments: 0, conditions: { free_flow: 0, moderate: 0, heavy: 0, severe: 0, unknown: 0 }, segments: [] };
 const conditionLabels: Record<Condition, string> = { free_flow: "Free flow", moderate: "Moderate", heavy: "Heavy", severe: "Severe", unknown: "No data" };
@@ -44,7 +45,8 @@ function App() {
   const [authError, setAuthError] = useState(""); const [busy, setBusy] = useState(false);
   const [workspace, setWorkspace] = useState<"roads" | "users" | "audit" | "incidents" | null>(null);
   const [segments, setSegments] = useState<Segment[]>([]); const [users, setUsers] = useState<User[]>([]); const [auditLogs, setAuditLogs] = useState<AuditEntry[]>([]);
-  const [incidents, setIncidents] = useState<Incident[]>([]);\n  const [assignees, setAssignees] = useState<Assignee[]>([]);
+  const [incidents, setIncidents] = useState<Incident[]>([]);
+  const [assignees, setAssignees] = useState<Assignee[]>([]);
   const [incidentPins, setIncidentPins] = useState<IncidentPin[]>([]);
   const [incidentForm, setIncidentForm] = useState({ title: "", description: "", incident_type: "collision", severity: "medium", latitude: "", longitude: "", occurred_at: new Date().toISOString().slice(0, 16) });
   const [segmentForm, setSegmentForm] = useState({ name: "", area: "", road_class: "", latitude: "", longitude: "" });
@@ -69,7 +71,8 @@ function App() {
       if (section === "roads") setSegments(await request<Segment[]>("/api/v1/segments?include_archived=true&limit=500", token));
       if (section === "users") setUsers(await request<User[]>("/api/v1/users", token));
       if (section === "audit") setAuditLogs(await request<AuditEntry[]>("/api/v1/audit-logs?limit=100", token));
-      if (section === "incidents") { const rows = await request<Incident[]>("/api/v1/incidents?limit=200", token); setIncidents(rows); const map = await request<{ features: { properties: IncidentPin; geometry: { coordinates: [number, number] } }[] }>("/api/v1/incidents/map", token); setIncidentPins(map.features.map((f) => ({ ...f.properties, longitude: f.geometry.coordinates[0], latitude: f.geometry.coordinates[1] }))); }\n      if (section === "incidents" && user && ["admin", "operator"].includes(user.role)) setAssignees(await request<Assignee[]>("/api/v1/incidents/assignees", token));
+      if (section === "incidents") { const rows = await request<Incident[]>("/api/v1/incidents?limit=200", token); setIncidents(rows); const map = await request<{ features: { properties: IncidentPin; geometry: { coordinates: [number, number] } }[] }>("/api/v1/incidents/map", token); setIncidentPins(map.features.map((f) => ({ ...f.properties, longitude: f.geometry.coordinates[0], latitude: f.geometry.coordinates[1] }))); }
+      if (section === "incidents" && user && ["admin", "operator"].includes(user.role)) setAssignees(await request<Assignee[]>("/api/v1/incidents/assignees", token));
     } catch (e) { setWorkspaceError(e instanceof Error ? e.message : "Unable to load this workspace."); }
   }, [token]);
   const login = async (e: FormEvent) => { e.preventDefault(); setBusy(true); setAuthError(""); try { const result = await request<Auth>("/api/v1/auth/login", undefined, { method: "POST", body: JSON.stringify({ email, password }) }); sessionStorage.setItem("urbanflow_token", result.access_token); setToken(result.access_token); setUser(result.user); setAuthOpen(false); setPassword(""); setNotice("Signed in successfully."); } catch (e) { setAuthError(e instanceof Error ? e.message : "Sign in failed."); } finally { setBusy(false); } };
