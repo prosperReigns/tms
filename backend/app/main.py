@@ -5,6 +5,7 @@ from hmac import compare_digest
 from uuid import UUID, uuid4
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, status
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import DateTime, Float, ForeignKey, Integer, String, func, select
@@ -133,6 +134,14 @@ app = FastAPI(
     title="UrbanFlow API",
     description="MVP traffic observation and road-condition API for Lagos.",
     version="0.2.0",
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:8080"],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "X-Ingestion-Key"],
 )
 
 
