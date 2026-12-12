@@ -171,6 +171,21 @@ The worker processes a bounded stream session (default 20 seconds), runs inferen
 
 No model weights are included or downloaded automatically. A green CI run validates software behaviour with synthetic detections, not model accuracy or camera hardware. Validate the model, counting line, direction labels and tracker against representative Lagos camera footage before using counts operationally. Speed estimation, ANPR, cross-camera identity, ONVIF discovery/PTZ and video recording remain out of scope.
 
+## Traffic flow analytics and volume alerts
+
+Authenticated staff can retrieve aggregated directional camera counts through:
+- `GET /api/v1/traffic/flow-analytics?hours=24&bucket_minutes=15` — accepts a period of 1–168 hours and bucket sizes of 5, 15 or 60 minutes.
+- Optional `segment_id` narrows the result to one active road segment.
+- The response includes time buckets, segment totals, direction totals, successful camera-session coverage, and unusual volume increases.
+
+The analytics service compares each current segment/direction bucket with the median of matching weekday/time buckets from the preceding 28 days. A volume alert is only emitted when at least four historical comparison buckets exist and the current count exceeds both the median by at least five crossings and 1.75 times the median. These are initial screening thresholds, not a validated incident detector.
+
+A successful camera session now writes a directional sample for both configured directions, including zero-count samples. This allows the dashboard to distinguish a successful zero-crossing session from a period with no camera data. Buckets are labelled with coverage quality; missing samples must never be interpreted as zero traffic.
+
+The dashboard's **Traffic flow intelligence** panel provides 6-hour, 24-hour, 3-day and 7-day views, 5/15/60-minute buckets, segment comparisons, direction totals and volume-surge alerts. Historical baseline comparisons require sufficient recorded data and will naturally be unavailable during the initial pilot period.
+
+**Important:** these analytics measure detected line crossings, not speed, queue length or road occupancy. A rise or fall in volume is not by itself proof of congestion. The congestion assessment remains explicitly `not_assessed` until calibrated speed/occupancy measurements are available. Alerts are operational prompts for human review, not enforcement evidence. No synthetic traffic records are generated to fill gaps.
+
 ## Security boundary
 
 This is an MVP authentication baseline, not yet a production identity platform. Use HTTPS, keep JWT and ingestion secrets private, rotate secrets, configure allowed dashboard origins, and add account lockout, MFA and session revocation before public rollout. Audit logs are append-only through the API, but database administrators can still alter them. Do not submit personally identifying vehicle/driver data. Traffic observations are operational data, not proof of an offence.
