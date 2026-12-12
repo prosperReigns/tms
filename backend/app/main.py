@@ -105,6 +105,7 @@ class RoadSegment(Base):
     name: Mapped[str] = mapped_column(String(180), nullable=False, index=True)
     area: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
     road_class: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    free_flow_speed_kph: Mapped[float | None] = mapped_column(Float, nullable=True)
     location: Mapped[object | None] = mapped_column(Geometry("POINT", srid=4326), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
@@ -200,6 +201,7 @@ class SegmentCreate(BaseModel):
     name: str = Field(min_length=2, max_length=180)
     area: str | None = Field(default=None, max_length=120)
     road_class: str | None = Field(default=None, max_length=50)
+    free_flow_speed_kph: float | None = Field(default=None, gt=0, le=200)
     latitude: float | None = Field(default=None, ge=-90, le=90)
     longitude: float | None = Field(default=None, ge=-180, le=180)
 
@@ -230,6 +232,7 @@ class SegmentOut(BaseModel):
     name: str
     area: str | None
     road_class: str | None
+    free_flow_speed_kph: float | None
     is_active: bool
     created_at: datetime
 
@@ -956,6 +959,91 @@ def traffic_flow_analytics(
     result["generated_at"] = now.isoformat()
     return result
 
+
+
+@app.get("/api/v1/traffic/congestion")
+def traffic_congestion(
+    window_minutes: int = Query(default=30, ge=10, le=120),
+    db=Depends(get_db),
+    _actor: User = Depends(get_current_user),
+):
+    """Assess congestion only from recent measured speeds and configured segment baselines."""
+    from app.congestion_intelligence import assess_congestion
+    now = datetime.now(timezone.utc)
+    since = now - timedelta(minutes=window_minutes)
+    rows = db.execute(
+        select(TrafficObservation, RoadSegment)
+        .join(RoadSegment, RoadSegment.id == TrafficObservation.segment_id)
+        .where(
+            RoadSegment.is_active.is_(True),
+            TrafficObservation.observed_at >= since,
+            TrafficObservation.observed_at <= now,
+            TrafficObservation.average_speed_kph.is_not(None),
+            TrafficObservation.average_speed_kph >= 0,
+        )
+        .order_by(TrafficObservation.observed_at)
+    ).all()
+    grouped = {}
+    for observation, segment in rows:
+        grouped.setdefault(str(segment.id), {"segment": segment, "observations": []})["observations"].append(observation)
+    segments = []
+    for item in db.scalars(select(RoadSegment).where(RoadSegment.is_active.is_(True))):
+        record = grouped.get(str(item.id), {"segment": item, "observations": []})
+        segments.append(assess_congestion(
+            record["segment"], record["observations"], now, window_minutes
+        ))
+    assessed = [item for item in segments if item["status"] not in {"insufficient_data", "not_calibrated"}]
+    return {
+        "generated_at": now.isoformat(),
+        "window_minutes": window_minutes,
+        "segments": segments,
+        "summary": {
+            "assessed_segments": len(assessed),
+            "insufficient_data": sum(1 for item in segments if item["status"] == "insufficient_data"),
+            "not_calibrated": sum(1 for item in segments if item["status"] == "not_calibrated"),
+            "congested_segments": sum(1 for item in assessed if item["status"] in {"moderate", "heavy", "severe"}),
+        },
+        "method": "rolling measured-speed median versus operator-configured free-flow reference; persistence requires at least two populated 10-minute buckets",
+    }
+
+
+@app.get("/api/v1/traffic/predictions")
+def traffic_predictions(
+    horizon_minutes: int = Query(default=30, ge=10, le=60),
+    db=Depends(get_db),
+    _actor: User = Depends(get_current_user),
+):
+    """Short-horizon speed trend extrapolation; unavailable until enough real samples exist."""
+    from app.congestion_intelligence import predict_segment_speed
+    now = datetime.now(timezone.utc)
+    since = now - timedelta(hours=2)
+    rows = db.execute(
+        select(TrafficObservation, RoadSegment)
+        .join(RoadSegment, RoadSegment.id == TrafficObservation.segment_id)
+        .where(
+            RoadSegment.is_active.is_(True),
+            TrafficObservation.observed_at >= since,
+            TrafficObservation.observed_at <= now,
+            TrafficObservation.average_speed_kph.is_not(None),
+            TrafficObservation.average_speed_kph >= 0,
+        )
+        .order_by(TrafficObservation.observed_at)
+    ).all()
+    grouped = {}
+    for observation, segment in rows:
+        grouped.setdefault(str(segment.id), {"segment": segment, "observations": []})["observations"].append(observation)
+    predictions = []
+    for segment in db.scalars(select(RoadSegment).where(RoadSegment.is_active.is_(True))):
+        record = grouped.get(str(segment.id), {"segment": segment, "observations": []})
+        predictions.append(predict_segment_speed(
+            record["segment"], record["observations"], now, horizon_minutes
+        ))
+    return {
+        "generated_at": now.isoformat(),
+        "horizon_minutes": horizon_minutes,
+        "predictions": predictions,
+        "method": "ordinary least-squares trend over recent 10-minute median speed buckets; requires six measured observations across three buckets; not a route ETA",
+    }
 
 @app.get("/api/v1/traffic/summary")
 def traffic_summary(db=Depends(get_db)):
