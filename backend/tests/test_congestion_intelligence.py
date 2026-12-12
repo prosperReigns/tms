@@ -27,7 +27,8 @@ def test_volume_or_missing_speed_cannot_create_congestion():
 
 
 def test_congestion_requires_persistence_across_two_buckets():
-    now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    now = datetime.now(timezone.utc)
+    now = now.replace(minute=(now.minute // 10) * 10, second=0, microsecond=0)
     rows = [
         observation(now - timedelta(minutes=22), 20),
         observation(now - timedelta(minutes=18), 22),
