@@ -67,6 +67,26 @@ class AuditLog(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class Incident(Base):
+    __tablename__ = "incidents"
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    title: Mapped[str] = mapped_column(String(180), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    incident_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    severity: Mapped[str] = mapped_column(String(20), nullable=False, default="medium")
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="reported")
+    latitude: Mapped[float] = mapped_column(Float, nullable=False)
+    longitude: Mapped[float] = mapped_column(Float, nullable=False)
+    location: Mapped[object | None] = mapped_column(Geometry("POINT", srid=4326), nullable=True)
+    segment_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("road_segments.id", ondelete="SET NULL"), nullable=True)
+    reported_by: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    assigned_to: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class RoadSegment(Base):
     __tablename__ = "road_segments"
     id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
@@ -150,6 +170,44 @@ class SegmentOut(BaseModel):
     road_class: str | None
     is_active: bool
     created_at: datetime
+
+
+class IncidentCreate(BaseModel):
+    title: str = Field(min_length=4, max_length=180)
+    description: str | None = Field(default=None, max_length=4000)
+    incident_type: str = Field(min_length=3, max_length=40, pattern="^(collision|breakdown|road_hazard|flooding|fire|road_closure|security|other)$")
+    severity: str = Field(default="medium", pattern="^(low|medium|high|critical)$")
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
+    segment_id: UUID | None = None
+    occurred_at: datetime
+
+
+class IncidentUpdate(BaseModel):
+    status: str | None = Field(default=None, pattern="^(reported|acknowledged|dispatched|on_scene|resolved|dismissed)$")
+    severity: str | None = Field(default=None, pattern="^(low|medium|high|critical)$")
+    assigned_to: UUID | None = None
+    description: str | None = Field(default=None, max_length=4000)
+
+
+class IncidentOut(BaseModel):
+    id: UUID
+    title: str
+    description: str | None
+    incident_type: str
+    severity: str
+    status: str
+    latitude: float
+    longitude: float
+    segment_id: UUID | None
+    reported_by: UUID
+    assigned_to: UUID | None
+    occurred_at: datetime
+    created_at: datetime
+    updated_at: datetime
+    resolved_at: datetime | None
+
+    model_config = ConfigDict(from_attributes=True)
 
 
 class ObservationCreate(BaseModel):
@@ -358,6 +416,91 @@ def archive_segment(segment_id: UUID, db=Depends(get_db), actor: User = Depends(
         audit(db, actor, "segment.archived", "road_segment", str(segment.id), {"name": segment.name})
         db.commit()
     return None
+
+
+@app.post("/api/v1/incidents", response_model=IncidentOut, status_code=201)
+def create_incident(payload: IncidentCreate, db=Depends(get_db),
+                    actor: User = Depends(require_roles(UserRole.admin, UserRole.operator))):
+    if payload.occurred_at.tzinfo is None:
+        raise HTTPException(status_code=422, detail="occurred_at must include a timezone")
+    if payload.segment_id:
+        segment = db.get(RoadSegment, payload.segment_id)
+        if segment is None or not segment.is_active:
+            raise HTTPException(status_code=404, detail="Active road segment not found")
+    incident = Incident(**payload.model_dump(exclude={"latitude", "longitude"}),
+                        latitude=payload.latitude, longitude=payload.longitude,
+                        location=WKTElement(f"POINT({payload.longitude} {payload.latitude})", srid=4326),
+                        reported_by=actor.id)
+    db.add(incident)
+    db.flush()
+    audit(db, actor, "incident.reported", "incident", str(incident.id),
+          {"type": incident.incident_type, "severity": incident.severity})
+    db.commit()
+    db.refresh(incident)
+    return incident
+
+
+@app.get("/api/v1/incidents", response_model=list[IncidentOut])
+def list_incidents(status_filter: str | None = Query(default=None, alias="status"),
+                   severity: str | None = None, limit: int = Query(default=100, ge=1, le=500),
+                   offset: int = Query(default=0, ge=0), db=Depends(get_db),
+                   _actor: User = Depends(get_current_user)):
+    stmt = select(Incident).order_by(Incident.created_at.desc()).limit(limit).offset(offset)
+    if status_filter:
+        if status_filter not in {"reported", "acknowledged", "dispatched", "on_scene", "resolved", "dismissed"}:
+            raise HTTPException(status_code=422, detail="Invalid incident status")
+        stmt = stmt.where(Incident.status == status_filter)
+    if severity:
+        if severity not in {"low", "medium", "high", "critical"}:
+            raise HTTPException(status_code=422, detail="Invalid incident severity")
+        stmt = stmt.where(Incident.severity == severity)
+    return list(db.scalars(stmt))
+
+
+@app.get("/api/v1/incidents/map")
+def incidents_map(db=Depends(get_db), _actor: User = Depends(get_current_user)):
+    rows = db.execute(select(Incident.id, Incident.title, Incident.incident_type, Incident.severity,
+                             Incident.status, Incident.latitude, Incident.longitude, Incident.created_at)
+                      .where(Incident.status.not_in(["resolved", "dismissed"]))
+                      .order_by(Incident.created_at.desc())).all()
+    return {"type": "FeatureCollection", "features": [
+        {"type": "Feature", "geometry": {"type": "Point", "coordinates": [row.longitude, row.latitude]},
+         "properties": {"id": str(row.id), "title": row.title, "incident_type": row.incident_type,
+                        "severity": row.severity, "status": row.status, "created_at": row.created_at.isoformat()}}
+        for row in rows]}
+
+
+@app.patch("/api/v1/incidents/{incident_id}", response_model=IncidentOut)
+def update_incident(incident_id: UUID, payload: IncidentUpdate, db=Depends(get_db),
+                    actor: User = Depends(require_roles(UserRole.admin, UserRole.operator))):
+    incident = db.get(Incident, incident_id)
+    if incident is None:
+        raise HTTPException(status_code=404, detail="Incident not found")
+    changes = payload.model_dump(exclude_unset=True)
+    if "assigned_to" in changes and changes["assigned_to"] is not None:
+        assignee = db.get(User, changes["assigned_to"])
+        if assignee is None or not assignee.is_active or assignee.role not in {UserRole.admin.value, UserRole.operator.value}:
+            raise HTTPException(status_code=422, detail="Assignee must be an active administrator or operator")
+    previous_status = incident.status
+    for key, value in changes.items():
+        setattr(incident, key, value)
+    if incident.status == "resolved" and previous_status != "resolved":
+        incident.resolved_at = datetime.now(timezone.utc)
+    elif incident.status != "resolved":
+        incident.resolved_at = None
+    audit(db, actor, "incident.updated", "incident", str(incident.id),
+          {key: str(value) if isinstance(value, UUID) else value for key, value in changes.items()})
+    db.commit()
+    db.refresh(incident)
+    return incident
+
+
+@app.get("/api/v1/incidents/{incident_id}", response_model=IncidentOut)
+def get_incident(incident_id: UUID, db=Depends(get_db), _actor: User = Depends(get_current_user)):
+    incident = db.get(Incident, incident_id)
+    if incident is None:
+        raise HTTPException(status_code=404, detail="Incident not found")
+    return incident
 
 
 @app.post("/api/v1/observations", response_model=ObservationOut, status_code=201)
