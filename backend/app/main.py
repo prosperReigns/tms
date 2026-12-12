@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from sqlalchemy import DateTime, Float, ForeignKey, Integer, String, create_engine, func, select
+from sqlalchemy import DateTime, Float, ForeignKey, Integer, String, create_engine, func, select, text
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
 
@@ -90,6 +90,7 @@ class Condition(str, Enum):
 
 
 def classify(speed: float | None) -> Condition:
+    # Initial thresholds are provisional and must be calibrated against Lagos field data.
     if speed is None:
         return Condition.unknown
     if speed >= 45:
@@ -123,7 +124,9 @@ app = FastAPI(
 
 @app.on_event("startup")
 def startup():
-    # PostGIS is enabled by the database image; keep schema creation for local MVP only.
+    # Local MVP bootstrap. Replace create_all with Alembic migrations before shared deployment.
+    with engine.begin() as connection:
+        connection.execute(text("CREATE EXTENSION IF NOT EXISTS postgis"))
     Base.metadata.create_all(bind=engine)
 
 
@@ -176,7 +179,7 @@ def segment_traffic(segment_id: UUID, db=Depends(get_db)):
     latest = db.scalar(
         select(TrafficObservation)
         .where(TrafficObservation.segment_id == segment_id)
-        .order_by(TrafficObservation.observed_at.desc())
+        .order_by(TrafficObservation.observed_at.desc(), TrafficObservation.created_at.desc())
         .limit(1)
     )
     if latest is None:
@@ -191,16 +194,22 @@ def segment_traffic(segment_id: UUID, db=Depends(get_db)):
 
 @app.get("/api/v1/traffic/summary")
 def traffic_summary(db=Depends(get_db)):
+    # Select the latest observation per road segment; tie-break on creation time.
+    latest_per_segment = (
+        select(
+            TrafficObservation.segment_id,
+            func.max(TrafficObservation.observed_at).label("latest_at"),
+        )
+        .group_by(TrafficObservation.segment_id)
+        .subquery()
+    )
     rows = db.execute(
         select(RoadSegment, TrafficObservation)
-        .join(TrafficObservation, TrafficObservation.segment_id == RoadSegment.id)
-        .where(
-            TrafficObservation.observed_at == (
-                select(func.max(TrafficObservation.observed_at))
-                .where(TrafficObservation.segment_id == RoadSegment.id)
-                .correlate(RoadSegment)
-                .scalar_subquery()
-            )
+        .join(latest_per_segment, latest_per_segment.c.segment_id == RoadSegment.id)
+        .join(
+            TrafficObservation,
+            (TrafficObservation.segment_id == RoadSegment.id)
+            & (TrafficObservation.observed_at == latest_per_segment.c.latest_at),
         )
     ).all()
     counts = {condition.value: 0 for condition in Condition}
