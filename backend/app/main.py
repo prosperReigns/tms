@@ -162,6 +162,17 @@ class VehicleFlowCount(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class RoadConnection(Base):
+    __tablename__ = "road_connections"
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    from_segment_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("road_segments.id", ondelete="CASCADE"), nullable=False, index=True)
+    to_segment_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("road_segments.id", ondelete="CASCADE"), nullable=False, index=True)
+    distance_km: Mapped[float] = mapped_column(Float, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_by: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class TrafficObservation(Base):
     __tablename__ = "traffic_observations"
     id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
@@ -236,6 +247,22 @@ class SegmentOut(BaseModel):
     free_flow_speed_kph: float | None
     is_active: bool
     created_at: datetime
+
+
+class RoadConnectionCreate(BaseModel):
+    from_segment_id: UUID
+    to_segment_id: UUID
+    distance_km: float = Field(gt=0, le=100)
+
+
+class RoadConnectionOut(BaseModel):
+    id: UUID
+    from_segment_id: UUID
+    to_segment_id: UUID
+    distance_km: float
+    is_active: bool
+    created_at: datetime
+    model_config = ConfigDict(from_attributes=True)
 
 
 class IncidentCreate(BaseModel):
@@ -1044,6 +1071,162 @@ def traffic_predictions(
         "horizon_minutes": horizon_minutes,
         "predictions": predictions,
         "method": "ordinary least-squares trend over recent 10-minute median speed buckets; requires six measured observations across three buckets; not a route ETA",
+    }
+
+
+@app.post("/api/v1/road-connections", response_model=RoadConnectionOut, status_code=201)
+def create_road_connection(
+    payload: RoadConnectionCreate,
+    db=Depends(get_db),
+    actor: User = Depends(require_roles(UserRole.admin, UserRole.operator)),
+):
+    if payload.from_segment_id == payload.to_segment_id:
+        raise HTTPException(status_code=422, detail="A road connection must link two different segments")
+    source = db.get(RoadSegment, payload.from_segment_id)
+    target = db.get(RoadSegment, payload.to_segment_id)
+    if source is None or target is None or not source.is_active or not target.is_active:
+        raise HTTPException(status_code=404, detail="Both connected road segments must exist and be active")
+    duplicate = db.scalar(select(RoadConnection).where(
+        RoadConnection.from_segment_id == payload.from_segment_id,
+        RoadConnection.to_segment_id == payload.to_segment_id,
+        RoadConnection.is_active.is_(True),
+    ))
+    if duplicate:
+        raise HTTPException(status_code=409, detail="An active connection already exists for this direction")
+    connection = RoadConnection(**payload.model_dump(), created_by=actor.id)
+    db.add(connection)
+    audit(db, actor, "road_connection.created", "road_connection", details={
+        "from_segment_id": str(payload.from_segment_id),
+        "to_segment_id": str(payload.to_segment_id),
+        "distance_km": payload.distance_km,
+    })
+    db.commit()
+    db.refresh(connection)
+    return connection
+
+
+@app.get("/api/v1/road-connections", response_model=list[RoadConnectionOut])
+def list_road_connections(
+    include_inactive: bool = False,
+    db=Depends(get_db),
+    _actor: User = Depends(get_current_user),
+):
+    query = select(RoadConnection).order_by(RoadConnection.created_at.desc())
+    if not include_inactive:
+        query = query.where(RoadConnection.is_active.is_(True))
+    return list(db.scalars(query))
+
+
+@app.delete("/api/v1/road-connections/{connection_id}", status_code=204)
+def archive_road_connection(
+    connection_id: UUID,
+    db=Depends(get_db),
+    actor: User = Depends(require_roles(UserRole.admin, UserRole.operator)),
+):
+    connection = db.get(RoadConnection, connection_id)
+    if connection is None or not connection.is_active:
+        raise HTTPException(status_code=404, detail="Active road connection not found")
+    connection.is_active = False
+    audit(db, actor, "road_connection.archived", "road_connection", str(connection.id))
+    db.commit()
+    return None
+
+
+@app.get("/api/v1/routes/plan")
+def plan_routes(
+    origin_latitude: float = Query(ge=-90, le=90),
+    origin_longitude: float = Query(ge=-180, le=180),
+    destination_latitude: float = Query(ge=-90, le=90),
+    destination_longitude: float = Query(ge=-180, le=180),
+    alternatives: int = Query(default=3, ge=1, le=3),
+    db=Depends(get_db),
+    _actor: User = Depends(get_current_user),
+):
+    """Plan routes on the operator-configured road graph; no straight-line routing."""
+    from app.route_intelligence import plan_route_options, haversine_km
+    now = datetime.now(timezone.utc)
+    segments = list(db.scalars(select(RoadSegment).where(
+        RoadSegment.is_active.is_(True), RoadSegment.location.is_not(None)
+    )))
+    if len(segments) < 2:
+        raise HTTPException(status_code=422, detail="At least two mapped active road segments are required")
+    coordinates = db.execute(select(
+        RoadSegment.id,
+        func.ST_X(RoadSegment.location).label("longitude"),
+        func.ST_Y(RoadSegment.location).label("latitude"),
+    ).where(RoadSegment.is_active.is_(True), RoadSegment.location.is_not(None))).all()
+    coords = {str(row.id): (float(row.latitude), float(row.longitude)) for row in coordinates}
+    segment_by_id = {str(segment.id): segment for segment in segments}
+    origin_id = min(coords, key=lambda key: haversine_km(origin_latitude, origin_longitude, *coords[key]))
+    destination_id = min(coords, key=lambda key: haversine_km(destination_latitude, destination_longitude, *coords[key]))
+    origin_snap = haversine_km(origin_latitude, origin_longitude, *coords[origin_id])
+    destination_snap = haversine_km(destination_latitude, destination_longitude, *coords[destination_id])
+    if origin_snap > 2 or destination_snap > 2:
+        raise HTTPException(status_code=422, detail="A requested point is more than 2 km from the mapped road network; add nearby road segments.")
+    if origin_id == destination_id:
+        raise HTTPException(status_code=422, detail="Origin and destination snap to the same road segment; choose points farther apart.")
+    connections = list(db.scalars(select(RoadConnection).where(RoadConnection.is_active.is_(True))))
+    latest_rows = db.execute(
+        select(TrafficObservation.segment_id, TrafficObservation.average_speed_kph, TrafficObservation.observed_at)
+        .where(TrafficObservation.average_speed_kph.is_not(None), TrafficObservation.average_speed_kph >= 0)
+        .order_by(TrafficObservation.observed_at.desc())
+    ).all()
+    latest_speed = {}
+    for row in latest_rows:
+        key = str(row.segment_id)
+        if key not in latest_speed:
+            latest_speed[key] = row
+    speed_inputs = {}
+    for key, segment in segment_by_id.items():
+        observation = latest_speed.get(key)
+        if observation and observation.observed_at >= now - timedelta(minutes=15):
+            speed_inputs[key] = {"speed_kph": float(observation.average_speed_kph), "source": "measured", "observed_at": observation.observed_at.isoformat()}
+        elif segment.free_flow_speed_kph:
+            speed_inputs[key] = {"speed_kph": float(segment.free_flow_speed_kph), "source": "calibrated_fallback", "observed_at": None}
+    incident_rows = list(db.scalars(select(Incident).where(
+        Incident.status.notin_(["resolved", "dismissed"])
+    )))
+    closed_segments = {str(i.segment_id) for i in incident_rows if i.segment_id and i.incident_type == "road_closure"}
+    incident_by_segment = {}
+    for incident in incident_rows:
+        if incident.segment_id:
+            incident_by_segment.setdefault(str(incident.segment_id), []).append({
+                "title": incident.title, "type": incident.incident_type,
+                "severity": incident.severity, "status": incident.status,
+            })
+    graph_edges = [{
+        "id": str(edge.id), "from": str(edge.from_segment_id), "to": str(edge.to_segment_id),
+        "distance_km": float(edge.distance_km),
+    } for edge in connections]
+    result = plan_route_options(
+        origin_id, destination_id, graph_edges, speed_inputs, closed_segments,
+        incident_by_segment, alternatives=alternatives,
+    )
+    if not result["routes"]:
+        raise HTTPException(status_code=422, detail=result["reason"])
+    for route in result["routes"]:
+        route["origin_snap_distance_km"] = round(origin_snap, 3)
+        route["destination_snap_distance_km"] = round(destination_snap, 3)
+        route["segments"] = [{
+            **segment_by_id[item["segment_id"]].__dict__ if False else {},
+        } for item in []]
+        route["segments"] = [{
+            "segment_id": item["segment_id"],
+            "name": segment_by_id[item["segment_id"]].name,
+            "area": segment_by_id[item["segment_id"]].area,
+            "latitude": coords[item["segment_id"]][0],
+            "longitude": coords[item["segment_id"]][1],
+            "speed_source": item["speed_source"],
+            "speed_kph": item["speed_kph"],
+            "incidents": incident_by_segment.get(item["segment_id"], []),
+        } for item in route["segments"]]
+    return {
+        "generated_at": now.isoformat(),
+        "origin": {"latitude": origin_latitude, "longitude": origin_longitude, "snapped_segment_id": origin_id, "snap_distance_km": round(origin_snap, 3)},
+        "destination": {"latitude": destination_latitude, "longitude": destination_longitude, "snapped_segment_id": destination_id, "snap_distance_km": round(destination_snap, 3)},
+        "routes": result["routes"],
+        "routing_method": "Dijkstra shortest travel-time path over explicitly configured directed road connections; up to three alternatives generated by edge exclusion.",
+        "limitations": ["Routes are only as complete as the operator-configured road graph.", "Missing measured speeds use a segment's configured free-flow reference; segments without either are excluded.", "Reported active road closures block affected segments; other incidents are shown as warnings and are not assigned invented delay penalties.", "This is a pilot route planner, not turn-by-turn navigation or a guaranteed live ETA."],
     }
 
 @app.get("/api/v1/traffic/summary")
