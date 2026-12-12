@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import json
 from enum import Enum
 from hmac import compare_digest
 from uuid import UUID, uuid4
@@ -238,7 +239,7 @@ def segments_map(db=Depends(get_db)):
         "features": [
             {
                 "type": "Feature",
-                "geometry": __import__("json").loads(row.geometry),
+                "geometry": json.loads(row.geometry),
                 "properties": {"id": str(row.id), "name": row.name, "area": row.area},
             }
             for row in rows
