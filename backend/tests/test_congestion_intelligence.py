@@ -41,7 +41,8 @@ def test_congestion_requires_persistence_across_two_buckets():
 
 
 def test_single_congested_bucket_is_not_confirmed():
-    now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    now = datetime.now(timezone.utc)
+    now = now.replace(minute=(now.minute // 10) * 10, second=0, microsecond=0)
     rows = [observation(now - timedelta(minutes=4), 15),
             observation(now - timedelta(minutes=3), 16),
             observation(now - timedelta(minutes=2), 14)]
@@ -51,7 +52,8 @@ def test_single_congested_bucket_is_not_confirmed():
 
 
 def test_forecast_waits_for_six_observations_and_three_buckets():
-    now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    now = datetime.now(timezone.utc)
+    now = now.replace(minute=(now.minute // 10) * 10, second=0, microsecond=0)
     sparse = [observation(now - timedelta(minutes=5), 20)]
     assert predict_segment_speed(segment(), sparse, now)["predicted_speed_kph"] is None
     rows = []
