@@ -278,3 +278,16 @@ DATABASE_URL=postgresql+psycopg2://urbanflow:urbanflow@localhost:5432/urbanflow 
 
 ## Database migrations
 Migration scripts live in `backend/migrations/versions`. The container applies them at startup. Do not edit an already-applied migration; create a new revision for schema changes.
+
+
+## Navigate commuter experience
+
+The commuter route planner is available at `/navigate` in the web frontend. The authority dashboard also links to it through **Commuter Navigate**.
+
+- Enter origin and destination as latitude/longitude pairs, or use the browser's location permission to populate the origin.
+- The client calls the read-only `GET /api/v1/routes/plan` endpoint without staff credentials. It returns route geometry, estimated travel time, segment speed provenance, and linked incident warnings only.
+- Select among up to three route options; the selected path is drawn over OpenStreetMap tiles.
+- Location is used in the browser to populate the origin and is not sent until the user requests a route. No account or location history is created.
+- The endpoint is read-only and does not expose authority management, user, device, or audit APIs. Deployments should apply gateway-level rate limiting and HTTPS before public production use.
+
+**Pilot limitations:** the planner currently accepts coordinates rather than place-name search, uses the configured directed road graph, and is not turn-by-turn navigation. Travel times are estimates, not guaranteed ETAs. Missing measured speeds may use configured free-flow reference speeds; road sections without a usable speed are excluded. Incident reports appear as warnings and are not verified conditions.
