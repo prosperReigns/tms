@@ -182,6 +182,12 @@ class IncidentCreate(BaseModel):
     segment_id: UUID | None = None
     occurred_at: datetime
 
+    @model_validator(mode="after")
+    def occurred_at_requires_timezone(self):
+        if self.occurred_at.tzinfo is None:
+            raise ValueError("occurred_at must include a timezone")
+        return self
+
 
 class IncidentUpdate(BaseModel):
     status: str | None = Field(default=None, pattern="^(reported|acknowledged|dispatched|on_scene|resolved|dismissed)$")
