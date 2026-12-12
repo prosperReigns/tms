@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { MapContainer, TileLayer, CircleMarker, Popup, Polyline, useMap } from "react-leaflet";
 import { ArrowLeft, LocateFixed, Navigation, RefreshCw, Route as RouteIcon, AlertTriangle, Clock3, MapPin, ShieldCheck } from "lucide-react";
 
@@ -9,7 +9,7 @@ type PlannedRoute = { rank: number; estimated_minutes: number; distance_km: numb
 type RouteResponse = { generated_at: string; routes: PlannedRoute[]; routing_method: string; limitations: string[] };
 function FitRoute({ points }: { points: [number, number][] }) {
   const map = useMap();
-  if (points.length > 1) map.fitBounds(points, { padding: [36, 36] });
+  useEffect(() => { if (points.length > 1) map.fitBounds(points, { padding: [36, 36] }); }, [map, points]);
   return null;
 }
 function parsePoint(value: string): Coordinate | null {
