@@ -170,3 +170,5 @@ td:first-child span{font-size:9px;color:#98a3ae}
 .camera-stream-form label{display:flex;flex-direction:column;gap:5px;flex:1;min-width:0;font-size:9px;color:#627284;font-weight:700}
 .camera-stream-form input{width:100%;min-width:0;border:1px solid #dce3e8;border-radius:5px;padding:8px;font-size:9px;background:#fff;color:#34445a}
 @media(max-width:700px){.camera-stream-form{align-items:stretch;flex-direction:column}.camera-stream-form button{width:100%}.camera-stream-config{max-width:100%;width:100%}}
+
+.camera-stream-state small{line-height:1.45}
