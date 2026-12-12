@@ -69,3 +69,51 @@ def test_observation_rejects_implausible_speed():
             vehicle_count=10,
             average_speed_kph=251,
         )
+
+
+from app.main import IncidentCreate, IncidentUpdate
+
+
+def test_incident_requires_timezone_aware_occurred_at():
+    with pytest.raises(ValidationError):
+        IncidentCreate(
+            title="Multi-vehicle collision",
+            incident_type="collision",
+            severity="high",
+            latitude=6.5244,
+            longitude=3.3792,
+            occurred_at="2026-12-12T08:00:00",
+        )
+
+
+def test_incident_accepts_valid_report():
+    incident = IncidentCreate(
+        title="Flooding on service lane",
+        description="Water is obstructing one lane.",
+        incident_type="flooding",
+        severity="critical",
+        latitude=6.5244,
+        longitude=3.3792,
+        occurred_at="2026-12-12T08:00:00Z",
+    )
+    assert incident.severity == "critical"
+    assert incident.incident_type == "flooding"
+
+
+@pytest.mark.parametrize("status", ["unknown", "closed", "pending"])
+def test_incident_update_rejects_unknown_status(status):
+    with pytest.raises(ValidationError):
+        IncidentUpdate(status=status)
+
+
+@pytest.mark.parametrize("severity", ["urgent", "extreme", ""])
+def test_incident_rejects_unknown_severity(severity):
+    with pytest.raises(ValidationError):
+        IncidentCreate(
+            title="Road obstruction",
+            incident_type="road_hazard",
+            severity=severity,
+            latitude=6.5,
+            longitude=3.3,
+            occurred_at="2026-12-12T08:00:00Z",
+        )
