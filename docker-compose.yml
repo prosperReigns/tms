@@ -24,6 +24,7 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
       INGESTION_KEY: ${INGESTION_KEY:?Set INGESTION_KEY in .env}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
       ENVIRONMENT: ${ENVIRONMENT:-development}
     ports:
       - "8000:8000"
