@@ -1140,9 +1140,10 @@ def plan_routes(
     destination_longitude: float = Query(ge=-180, le=180),
     alternatives: int = Query(default=3, ge=1, le=3),
     db=Depends(get_db),
-    _actor: User = Depends(get_current_user),
+    # Public, read-only commuter endpoint. It exposes route geometry and traffic
+    # quality only; authority management APIs remain authenticated.
 ):
-    """Plan routes on the operator-configured road graph; no straight-line routing."""
+    """Plan a commuter route on the operator-configured road graph."""
     from app.route_intelligence import plan_route_options, haversine_km
     now = datetime.now(timezone.utc)
     segments = list(db.scalars(select(RoadSegment).where(
