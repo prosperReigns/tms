@@ -1208,9 +1208,6 @@ def plan_routes(
         route["origin_snap_distance_km"] = round(origin_snap, 3)
         route["destination_snap_distance_km"] = round(destination_snap, 3)
         route["segments"] = [{
-            **segment_by_id[item["segment_id"]].__dict__ if False else {},
-        } for item in []]
-        route["segments"] = [{
             "segment_id": item["segment_id"],
             "name": segment_by_id[item["segment_id"]].name,
             "area": segment_by_id[item["segment_id"]].area,
