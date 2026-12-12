@@ -216,6 +216,7 @@ class SegmentUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=2, max_length=180)
     area: str | None = Field(default=None, max_length=120)
     road_class: str | None = Field(default=None, max_length=50)
+    free_flow_speed_kph: float | None = Field(default=None, gt=0, le=200)
     latitude: float | None = Field(default=None, ge=-90, le=90)
     longitude: float | None = Field(default=None, ge=-180, le=180)
 
