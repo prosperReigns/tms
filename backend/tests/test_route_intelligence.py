@@ -1,0 +1,57 @@
+from app.route_intelligence import haversine_km, plan_route_options
+
+
+def speeds(ids, speed=40, source="measured"):
+    return {key: {"speed_kph": speed, "source": source, "observed_at": None} for key in ids}
+
+
+def test_haversine_distance_is_zero_for_same_point():
+    assert haversine_km(6.5, 3.3, 6.5, 3.3) == 0
+
+
+def test_shortest_route_uses_travel_time_not_only_distance():
+    edges = [
+        {"id": "slow", "from": "a", "to": "b", "distance_km": 2},
+        {"id": "fast1", "from": "a", "to": "c", "distance_km": 3},
+        {"id": "fast2", "from": "c", "to": "b", "distance_km": 3},
+    ]
+    inputs = speeds(["a", "b", "c"])
+    inputs["a"]["speed_kph"] = 10
+    inputs["b"]["speed_kph"] = 10
+    inputs["c"]["speed_kph"] = 80
+    result = plan_route_options("a", "b", edges, inputs, set(), {}, alternatives=2)
+    assert result["routes"][0]["segments"][-1]["segment_id"] == "b"
+    assert result["routes"][0]["estimated_minutes"] > 0
+
+
+def test_reported_closure_blocks_affected_segment():
+    edges = [{"id": "ab", "from": "a", "to": "b", "distance_km": 1}]
+    result = plan_route_options("a", "b", edges, speeds(["a", "b"]), {"b"}, {})
+    assert result["routes"] == []
+    assert "closure" in result["reason"]
+
+
+def test_unmeasured_uncalibrated_segments_are_not_assumed_to_have_speed():
+    edges = [{"id": "ab", "from": "a", "to": "b", "distance_km": 1}]
+    result = plan_route_options("a", "b", edges, speeds(["a"]), set(), {})
+    assert result["routes"] == []
+    assert "No connected route" in result["reason"]
+
+
+def test_alternative_route_avoids_primary_edge():
+    edges = [
+        {"id": "ab", "from": "a", "to": "b", "distance_km": 1},
+        {"id": "bd", "from": "b", "to": "d", "distance_km": 1},
+        {"id": "ac", "from": "a", "to": "c", "distance_km": 1.5},
+        {"id": "cd", "from": "c", "to": "d", "distance_km": 1.5},
+    ]
+    result = plan_route_options("a", "d", edges, speeds(["a", "b", "c", "d"]), set(), {}, alternatives=3)
+    assert len(result["routes"]) == 2
+    assert result["routes"][0]["segments"] != result["routes"][1]["segments"]
+
+
+def test_incidents_are_returned_as_warnings_without_fake_delay():
+    edges = [{"id": "ab", "from": "a", "to": "b", "distance_km": 1}]
+    incidents = {"b": [{"title": "Flooding reported", "severity": "high"}]}
+    result = plan_route_options("a", "b", edges, speeds(["a", "b"]), set(), incidents)
+    assert result["routes"][0]["warnings"] == ["Active incident: Flooding reported (high)"]
