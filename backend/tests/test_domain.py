@@ -164,3 +164,27 @@ def test_device_key_hash_is_one_way_and_deterministic():
     key = "uf_dev_test-secret-value"
     assert device_key_hash(key) == device_key_hash(key)
     assert device_key_hash(key) != key
+
+
+from app.main import CameraStreamCreate
+
+
+def test_camera_stream_accepts_private_rtsp_url():
+    config = CameraStreamCreate(stream_url="rtsp://viewer:secret@192.168.10.25:554/live/ch0")
+    assert config.stream_url.startswith("rtsp://")
+
+
+@pytest.mark.parametrize(
+    "stream_url",
+    [
+        "http://192.168.10.25/live",
+        "rtsp://8.8.8.8:554/live",
+        "rtsp://localhost:554/live",
+        "rtsp://camera.local:554/live",
+        "rtsp://127.0.0.1:554/live",
+        "rtsp://169.254.10.2:554/live",
+    ],
+)
+def test_camera_stream_rejects_non_private_or_unsupported_endpoint(stream_url):
+    with pytest.raises(ValidationError):
+        CameraStreamCreate(stream_url=stream_url)
