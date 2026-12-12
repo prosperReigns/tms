@@ -1,0 +1,71 @@
+import os
+
+os.environ.setdefault("DATABASE_URL", "postgresql+psycopg2://urbanflow:urbanflow@localhost:5432/urbanflow")
+os.environ.setdefault("INGESTION_KEY", "unit-test-ingestion-key")
+
+import pytest
+from pydantic import ValidationError
+
+from app.main import Condition, ObservationCreate, SegmentCreate, classify
+
+
+@pytest.mark.parametrize(
+    ("speed", "expected"),
+    [
+        (None, Condition.unknown),
+        (60, Condition.free_flow),
+        (45, Condition.free_flow),
+        (44.9, Condition.moderate),
+        (25, Condition.moderate),
+        (24.9, Condition.heavy),
+        (10, Condition.heavy),
+        (9.9, Condition.severe),
+        (0, Condition.severe),
+    ],
+)
+def test_classify_uses_documented_provisional_thresholds(speed, expected):
+    assert classify(speed) is expected
+
+
+def test_segment_accepts_valid_lagos_coordinates():
+    segment = SegmentCreate(
+        name="Allen Avenue",
+        area="Ikeja",
+        latitude=6.6018,
+        longitude=3.3515,
+    )
+    assert segment.latitude == pytest.approx(6.6018)
+    assert segment.longitude == pytest.approx(3.3515)
+
+
+def test_segment_rejects_only_one_coordinate():
+    with pytest.raises(ValidationError):
+        SegmentCreate(name="Allen Avenue", latitude=6.6018)
+
+
+@pytest.mark.parametrize(
+    ("latitude", "longitude"),
+    [(91, 3), (6, 181), (-91, 3), (6, -181)],
+)
+def test_segment_rejects_out_of_range_coordinates(latitude, longitude):
+    with pytest.raises(ValidationError):
+        SegmentCreate(name="Invalid location", latitude=latitude, longitude=longitude)
+
+
+def test_observation_rejects_negative_vehicle_count():
+    with pytest.raises(ValidationError):
+        ObservationCreate(
+            segment_id="00000000-0000-0000-0000-000000000001",
+            observed_at="2026-12-12T08:00:00Z",
+            vehicle_count=-1,
+        )
+
+
+def test_observation_rejects_implausible_speed():
+    with pytest.raises(ValidationError):
+        ObservationCreate(
+            segment_id="00000000-0000-0000-0000-000000000001",
+            observed_at="2026-12-12T08:00:00Z",
+            vehicle_count=10,
+            average_speed_kph=251,
+        )
