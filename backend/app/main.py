@@ -463,6 +463,15 @@ def list_incidents(status_filter: str | None = Query(default=None, alias="status
     return list(db.scalars(stmt))
 
 
+@app.get("/api/v1/incidents/assignees")
+def incident_assignees(db=Depends(get_db),
+                       _actor: User = Depends(require_roles(UserRole.admin, UserRole.operator))):
+    users = db.scalars(select(User).where(User.is_active.is_(True),
+                         User.role.in_([UserRole.admin.value, UserRole.operator.value]))
+                       .order_by(User.full_name))
+    return [{"id": user.id, "full_name": user.full_name, "role": user.role} for user in users]
+
+
 @app.get("/api/v1/incidents/map")
 def incidents_map(db=Depends(get_db), _actor: User = Depends(get_current_user)):
     rows = db.execute(select(Incident.id, Incident.title, Incident.incident_type, Incident.severity,
