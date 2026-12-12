@@ -153,7 +153,23 @@ No model weights are included or downloaded automatically. Obtain and validate a
 
 When a model is configured and inference succeeds, one `TrafficObservation` is written for the sampled frame with its detected vehicle count, camera device ID and timestamp. The Devices workspace shows detection readiness, the last inference time and the last frame-level count. Without a model, camera connectivity monitoring continues and detection remains disabled.
 
-These counts are detections visible in one sampled frame, not unique vehicles passing a line, hourly traffic flow, or calibrated road occupancy. The worker deliberately leaves average speed empty. It does not yet perform multi-object tracking, directional line-crossing counts, speed estimation, ANPR, ONVIF discovery/PTZ, or video recording. A green CI run validates software behaviour with test tensors, not model accuracy or camera hardware. Validate the model against representative Lagos camera footage and camera angles before using counts operationally.
+Frame-level detections are not unique vehicle passages, hourly traffic flow, or calibrated road occupancy. Average speed remains empty. The worker now supports bounded camera sessions and an ephemeral, camera-local IoU tracker when a virtual counting line is configured. Track IDs are held only in memory and are not persisted or shared across cameras.
+
+Configure a counting line after saving the camera stream:
+- `PUT /api/v1/devices/{device_id}/counting-line` — admin/operator; supply normalized image coordinates from 0 to 1 and two distinct direction labels.
+- Example body:
+  ```json
+  {
+    "x1": 0.5, "y1": 0.1, "x2": 0.5, "y2": 0.9,
+    "positive_direction": "towards Ikeja",
+    "negative_direction": "towards Maryland"
+  }
+  ```
+- `GET /api/v1/devices/{device_id}/vehicle-flow` — authenticated staff; retrieve persisted directional aggregate counts, optionally using a timezone-aware `since` query parameter.
+
+The worker processes a bounded stream session (default 20 seconds), runs inference every third frame by default, and releases the camera before the next probe cycle. Configure `VISION_STREAM_SESSION_SECONDS` and `VISION_INFERENCE_EVERY_N_FRAMES`. A vehicle is counted at most once per temporary track. The tracker uses greedy IoU/centroid association; occlusion, dense traffic, camera shake and low frame rates can cause missed or duplicate tracks. Counts require calibration and validation against manually reviewed footage. They are not yet certified traffic-flow measurements.
+
+No model weights are included or downloaded automatically. A green CI run validates software behaviour with synthetic detections, not model accuracy or camera hardware. Validate the model, counting line, direction labels and tracker against representative Lagos camera footage before using counts operationally. Speed estimation, ANPR, cross-camera identity, ONVIF discovery/PTZ and video recording remain out of scope.
 
 ## Security boundary
 
