@@ -1168,7 +1168,7 @@ def plan_routes(
     connections = list(db.scalars(select(RoadConnection).where(RoadConnection.is_active.is_(True))))
     latest_rows = db.execute(
         select(TrafficObservation.segment_id, TrafficObservation.average_speed_kph, TrafficObservation.observed_at)
-        .where(TrafficObservation.average_speed_kph.is_not(None), TrafficObservation.average_speed_kph >= 0)
+        .where(TrafficObservation.average_speed_kph.is_not(None), TrafficObservation.average_speed_kph >= 0, TrafficObservation.observed_at >= now - timedelta(minutes=15))
         .order_by(TrafficObservation.observed_at.desc())
     ).all()
     latest_speed = {}
