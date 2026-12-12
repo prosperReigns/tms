@@ -30,6 +30,9 @@ class Settings(BaseSettings):
     environment: str = "development"
     camera_stream_encryption_key: str | None = None
     vision_probe_interval_seconds: int = 60
+    vision_onnx_model_path: str | None = None
+    vision_confidence_threshold: float = 0.35
+    vision_input_size: int = 640
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 
@@ -131,6 +134,9 @@ class CameraStream(Base):
     last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_frame_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    detection_status: Mapped[str] = mapped_column(String(20), nullable=False, default="disabled")
+    last_detection_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_vehicle_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
@@ -305,6 +311,9 @@ class CameraStreamOut(BaseModel):
     last_checked_at: datetime | None
     last_frame_at: datetime | None
     last_error: str | None
+    detection_status: str
+    last_detection_at: datetime | None
+    last_vehicle_count: int | None
     updated_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
