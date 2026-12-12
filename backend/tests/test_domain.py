@@ -117,3 +117,50 @@ def test_incident_rejects_unknown_severity(severity):
             longitude=3.3,
             occurred_at="2026-12-12T08:00:00Z",
         )
+
+
+from app.main import DeviceCreate, DeviceObservationCreate, device_key_hash
+
+
+def test_device_registration_accepts_camera_and_segment():
+    device = DeviceCreate(
+        name="Ikeja Allen Avenue camera 01",
+        device_type="camera",
+        external_id="CAM-IKEJA-001",
+        segment_id="00000000-0000-0000-0000-000000000001",
+    )
+    assert device.device_type == "camera"
+
+
+@pytest.mark.parametrize("device_type", ["drone", "phone", "unknown"])
+def test_device_registration_rejects_unsupported_device_type(device_type):
+    with pytest.raises(ValidationError):
+        DeviceCreate(
+            name="Unknown device",
+            device_type=device_type,
+            segment_id="00000000-0000-0000-0000-000000000001",
+        )
+
+
+def test_device_observation_requires_timezone_aware_timestamp():
+    with pytest.raises(ValidationError):
+        DeviceObservationCreate(
+            observed_at="2026-12-12T08:00:00",
+            vehicle_count=18,
+            average_speed_kph=22.5,
+        )
+
+
+def test_device_observation_accepts_valid_telemetry():
+    payload = DeviceObservationCreate(
+        observed_at="2026-12-12T08:00:00Z",
+        vehicle_count=18,
+        average_speed_kph=22.5,
+    )
+    assert payload.vehicle_count == 18
+
+
+def test_device_key_hash_is_one_way_and_deterministic():
+    key = "uf_dev_test-secret-value"
+    assert device_key_hash(key) == device_key_hash(key)
+    assert device_key_hash(key) != key
