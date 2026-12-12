@@ -916,6 +916,47 @@ def segments_map(db=Depends(get_db)):
          "properties": {"id": str(row.id), "name": row.name, "area": row.area}} for row in rows]}
 
 
+@app.get("/api/v1/traffic/flow-analytics")
+def traffic_flow_analytics(
+    hours: int = Query(default=24, ge=1, le=168),
+    bucket_minutes: int = Query(default=15),
+    segment_id: UUID | None = None,
+    db=Depends(get_db),
+    _actor: User = Depends(get_current_user),
+):
+    """Directional crossing volume; deliberately does not infer congestion."""
+    if bucket_minutes not in {5, 15, 60}:
+        raise HTTPException(status_code=422, detail="bucket_minutes must be 5, 15 or 60")
+    now = datetime.now(timezone.utc)
+    since = now - timedelta(hours=hours)
+    query = (
+        select(VehicleFlowCount)
+        .join(RoadSegment, RoadSegment.id == VehicleFlowCount.segment_id)
+        .where(
+            RoadSegment.is_active.is_(True),
+            VehicleFlowCount.counted_at >= since - timedelta(days=28),
+            VehicleFlowCount.counted_at < now,
+        )
+        .order_by(VehicleFlowCount.counted_at)
+    )
+    if segment_id is not None:
+        segment = db.get(RoadSegment, segment_id)
+        if segment is None or not segment.is_active:
+            raise HTTPException(status_code=404, detail="Active road segment not found")
+        query = query.where(VehicleFlowCount.segment_id == segment_id)
+    rows = list(db.scalars(query))
+    from app.traffic_analytics import build_flow_analytics
+    result = build_flow_analytics(rows, since, now, bucket_minutes)
+    names = {
+        str(segment.id): {"name": segment.name, "area": segment.area}
+        for segment in db.scalars(select(RoadSegment).where(RoadSegment.is_active.is_(True)))
+    }
+    for item in result["segments"]:
+        item.update(names.get(item["segment_id"], {"name": "Unknown segment", "area": None}))
+    result["generated_at"] = now.isoformat()
+    return result
+
+
 @app.get("/api/v1/traffic/summary")
 def traffic_summary(db=Depends(get_db)):
     latest_ids = select(TrafficObservation.segment_id, func.max(TrafficObservation.observed_at).label("latest_at")).group_by(TrafficObservation.segment_id).subquery()
