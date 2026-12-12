@@ -287,6 +287,7 @@ class ObservationOut(BaseModel):
     vehicle_count: int
     average_speed_kph: float | None
     source: str
+    device_id: UUID | None = None
     created_at: datetime
 
 
