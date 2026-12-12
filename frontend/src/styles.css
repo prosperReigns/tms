@@ -196,3 +196,29 @@ td:first-child span{font-size:9px;color:#98a3ae}
 .intelligence-disclaimer{margin:14px 0 0;padding:11px 12px;border-left:3px solid #d5a64b;background:#fffaf0;color:#6c5a37;font-size:10px;line-height:1.55}
 .congestion-panel .management-row{padding:10px 0}
 @media(max-width:760px){.intelligence-columns{grid-template-columns:1fr}.congestion-panel .panel-heading{align-items:flex-start;flex-wrap:wrap}}
+
+
+/* Route intelligence and directed road graph controls */
+.route-form{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;align-items:end}
+.route-form label,.management-form label{display:flex;flex-direction:column;gap:6px}
+.route-form input,.connection-management select,.connection-management input{width:100%;min-width:0;padding:10px;border:1px solid #dce3e9;border-radius:7px;background:#fff;color:#182536;font-size:12px}
+.route-form .primary-button{min-height:38px}
+.route-note{margin:10px 0;color:#748294;font-size:10px;line-height:1.55}
+.route-results{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-top:14px}
+.route-option{border:1px solid #dce4eb;border-radius:10px;padding:13px;background:#fff}
+.route-option:first-child{border-color:#7dbda6;background:#f8fcfa}
+.route-option-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.route-option-head b{font-size:12px}.route-option-head strong{font:800 19px 'Manrope',sans-serif;color:#16845f}
+.route-metrics{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 5px}
+.route-metrics span{font-size:10px;color:#536477;background:#eef2f5;padding:4px 7px;border-radius:5px}
+.route-coverage{font-size:10px;color:#657589;margin-bottom:10px}
+.route-option ol{padding-left:18px;margin:8px 0}
+.route-option li{padding:5px 0;color:#344458;font-size:11px}
+.route-option li span,.route-option li small{display:block;color:#718094;font-size:10px;margin-top:2px}
+.route-option li small,.route-warning{color:#a35d21}
+.connection-management{border-top:1px solid #e7edf1;margin-top:22px;padding-top:18px}
+.connection-management h3{font:700 14px 'Manrope',sans-serif;margin:0 0 5px}
+.connection-management>p{font-size:11px;color:#748294;margin:0 0 14px}
+.connection-management .management-form{grid-template-columns:repeat(3,minmax(0,1fr))}
+.connection-management .management-form button{align-self:end}
+@media(max-width:760px){.route-form{grid-template-columns:repeat(2,minmax(0,1fr))}.connection-management .management-form{grid-template-columns:1fr}}
