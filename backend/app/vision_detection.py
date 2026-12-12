@@ -56,7 +56,7 @@ class OnnxVehicleDetector:
         if predictions.ndim != 3 or predictions.shape[0] != 1:
             raise ValueError("Unsupported ONNX output; expected a single-batch YOLO tensor")
         predictions = predictions[0]
-        if predictions.shape[0] < predictions.shape[1] and predictions.shape[0] >= 5:
+        if predictions.shape[0] in (84, 85) and predictions.shape[1] > predictions.shape[0]:
             predictions = predictions.T
         if predictions.shape[1] < 8:
             raise ValueError("Unsupported YOLO output; expected COCO class scores")
