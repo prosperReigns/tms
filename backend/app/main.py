@@ -253,6 +253,34 @@ class SegmentGeometryUpdate(BaseModel):
         return self
 
 
+
+
+class SegmentGeometryImportItem(BaseModel):
+    segment_id: UUID
+    # GeoJSON coordinate order: [longitude, latitude].
+    coordinates: list[tuple[float, float]] = Field(min_length=2, max_length=5000)
+
+    @model_validator(mode="after")
+    def validate_linestring(self):
+        for longitude, latitude in self.coordinates:
+            if not (-180 <= longitude <= 180 and -90 <= latitude <= 90):
+                raise ValueError("Each coordinate must be [longitude, latitude] within WGS84 bounds")
+        if len(set(self.coordinates)) < 2:
+            raise ValueError("A road centerline must contain at least two distinct points")
+        return self
+
+
+class SegmentGeometryBulkImport(BaseModel):
+    features: list[SegmentGeometryImportItem] = Field(min_length=1, max_length=200)
+
+    @model_validator(mode="after")
+    def unique_segments(self):
+        ids = [item.segment_id for item in self.features]
+        if len(ids) != len(set(ids)):
+            raise ValueError("Each road segment may appear only once in an import batch")
+        return self
+
+
 class SegmentOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: UUID
@@ -631,6 +659,66 @@ def update_segment_geometry(segment_id: UUID, payload: SegmentGeometryUpdate, db
     db.commit()
     return {"segment_id": str(segment.id), "geometry_status": "operator_supplied",
             "vertex_count": len(payload.coordinates), "coordinate_order": "longitude,latitude"}
+
+
+@app.get("/api/v1/segments/geometry/geojson")
+def export_segment_geometries(
+    db=Depends(get_db),
+    _actor: User = Depends(require_roles(UserRole.admin, UserRole.operator)),
+):
+    """Export active operator-supplied centerlines as an editable GeoJSON FeatureCollection."""
+    rows = db.execute(select(
+        RoadSegment.id, RoadSegment.name, RoadSegment.area,
+        func.ST_AsGeoJSON(RoadSegment.route_geometry).label("geometry"),
+    ).where(RoadSegment.is_active.is_(True), RoadSegment.route_geometry.is_not(None))
+      .order_by(RoadSegment.name)).all()
+    return {
+        "type": "FeatureCollection",
+        "features": [{
+            "type": "Feature",
+            "geometry": json.loads(row.geometry),
+            "properties": {"segment_id": str(row.id), "id": str(row.id), "name": row.name, "area": row.area},
+        } for row in rows],
+    }
+
+
+@app.put("/api/v1/segments/geometry/bulk")
+def import_segment_geometries(
+    payload: SegmentGeometryBulkImport,
+    db=Depends(get_db),
+    actor: User = Depends(require_roles(UserRole.admin, UserRole.operator)),
+):
+    """Atomically replace centerlines for active existing segments; never creates segments."""
+    ids = [item.segment_id for item in payload.features]
+    segments = list(db.scalars(select(RoadSegment).where(
+        RoadSegment.id.in_(ids), RoadSegment.is_active.is_(True)
+    )))
+    by_id = {segment.id: segment for segment in segments}
+    missing = [str(segment_id) for segment_id in ids if segment_id not in by_id]
+    if missing:
+        raise HTTPException(status_code=422, detail={
+            "message": "Import contains unknown or archived road segments; no geometries were changed.",
+            "segment_ids": missing,
+        })
+    try:
+        for item in payload.features:
+            pairs = ", ".join(f"{longitude} {latitude}" for longitude, latitude in item.coordinates)
+            by_id[item.segment_id].route_geometry = WKTElement(f"LINESTRING({pairs})", srid=4326)
+        audit(db, actor, "segment.geometry_bulk_imported", "road_segment", None, {
+            "segment_count": len(payload.features),
+            "vertex_count": sum(len(item.coordinates) for item in payload.features),
+            "segment_ids": [str(segment_id) for segment_id in ids],
+            "coordinate_order": "longitude,latitude",
+        })
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return {
+        "imported_segments": len(payload.features),
+        "vertex_count": sum(len(item.coordinates) for item in payload.features),
+        "geometry_status": "operator_supplied",
+    }
 
 
 @app.delete("/api/v1/segments/{segment_id}/geometry", status_code=204)
