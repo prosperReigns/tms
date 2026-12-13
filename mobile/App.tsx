@@ -57,8 +57,9 @@ export default function App() {
   const [busy,setBusy]=useState(false); const [refreshing,setRefreshing]=useState(false); const [error,setError]=useState("");
   const [notice,setNotice]=useState(""); const [autoRefresh,setAutoRefresh]=useState(true); const [updated,setUpdated]=useState("");
   const [currentPosition,setCurrentPosition]=useState<Point|null>(null); const [navigating,setNavigating]=useState(false); const [offRoute,setOffRoute]=useState(false); const [navigationMessage,setNavigationMessage]=useState("");
-  const locationWatch=React.useRef<Location.LocationSubscription|null>(null); const offRouteSamples=React.useRef(0); const mapRef=React.useRef<WebView>(null); const announcedOffRoute=React.useRef(false); const routeRef=React.useRef<Route|null>(route);
+  const locationWatch=React.useRef<Location.LocationSubscription|null>(null); const offRouteSamples=React.useRef(0); const mapRef=React.useRef<WebView>(null); const announcedOffRoute=React.useRef(false);
   const route=plan?.routes[selected]??null;
+  const routeRef=React.useRef<Route|null>(route);
   const mapHtml=useMemo(()=>MAP_HTML(route,origin,destination),[route,origin,destination]);
   useEffect(()=>{routeRef.current=route;},[route]);
   useEffect(()=>{if(currentPosition){mapRef.current?.injectJavaScript("window.updateCurrentLocation && window.updateCurrentLocation("+currentPosition.latitude+","+currentPosition.longitude+");true;");}},[currentPosition]);
