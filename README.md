@@ -343,3 +343,10 @@ The Expo app can start a foreground-only GPS session after the commuter explicit
 The Expo app stores the most recently calculated route locally on the device using AsyncStorage. On a later launch it can restore that route and its origin/destination coordinates without contacting the route API. If a route refresh fails, the last displayed route is retained instead of being cleared. A clearly labelled saved-route notice shows when the route was cached and warns that travel-time estimates and incident information may be stale.
 
 This is a last-route fallback, not offline navigation: Photon place search, OpenStreetMap map tiles, GPS permissions, and new route calculations still require their respective network or device services. The app does not cache map tiles, queue requests, or claim that cached traffic conditions are current. The saved route is stored locally and is not uploaded by this feature.
+
+
+### Operator-supplied road centerlines
+
+UrbanFlow now supports optional, operator-supplied WGS84 road centerlines for each active road segment. An administrator or operator can set a centerline with `PUT /api/v1/segments/{segment_id}/geometry` using JSON `{"coordinates":[[3.3790,6.5240],[3.3800,6.5250]]}`. Coordinates are longitude, latitude (GeoJSON order), with 2–5,000 vertices. Geometry can be cleared with `DELETE /api/v1/segments/{segment_id}/geometry`. Both actions are role-protected and audited. The route planner returns a `geometry` array in latitude/longitude order for mapped segments and labels its source as `operator_supplied` or `representative_point`. Web and mobile route maps draw supplied centerlines where available.
+
+This is a geometry foundation, not a complete turn-by-turn engine. Existing road segments have no centerline until an operator imports or verifies one. Representative-point fallbacks are not accurate road paths. Do not treat unverified geometry as surveyed truth or use it for enforcement. Directional turn instructions, snapping to road edges and navigation-grade map matching remain future work.
