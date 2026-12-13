@@ -291,3 +291,10 @@ The commuter route planner is available at `/navigate` in the web frontend. The 
 - The endpoint is read-only and does not expose authority management, user, device, or audit APIs. Deployments should apply gateway-level rate limiting and HTTPS before public production use.
 
 **Pilot limitations:** the planner currently accepts coordinates rather than place-name search, uses the configured directed road graph, and is not turn-by-turn navigation. Travel times are estimates, not guaranteed ETAs. Missing measured speeds may use configured free-flow reference speeds; road sections without a usable speed are excluded. Incident reports appear as warnings and are not verified conditions.
+
+
+### Navigate: place search and route updates
+
+The commuter experience at `/navigate` supports place-name suggestions around Lagos through the Photon geocoding service (OpenStreetMap data). Search phrases are sent to Photon to resolve locations; coordinates can also be entered directly. The commuter's device location is requested only after tapping **Use my current location**.
+
+After a route is calculated, periodic route refresh is enabled by default and checks the same origin/destination every 60 seconds while the page remains open. The interface reports when the recommended path or estimated time changes and preserves the previously selected path when it remains available. Users can turn periodic refresh off. This is periodic route re-planning, not turn-by-turn navigation, background tracking, or a push-based live traffic feed.
