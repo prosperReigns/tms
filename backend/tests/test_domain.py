@@ -265,3 +265,40 @@ def test_vehicle_detector_rejects_incompatible_model_output():
     detector.session = FakeOnnxSession(np.zeros((1, 10, 20), dtype=np.float32))
     with pytest.raises(ValueError, match="84 YOLOv8 COCO"):
         detector.detect(np.zeros((640, 640, 3), dtype=np.uint8))
+
+
+from app.main import Settings
+from cryptography.fernet import Fernet
+
+
+def test_production_settings_accept_strong_secrets():
+    settings = Settings(
+        database_url="postgresql+psycopg2://urbanflow:urbanflow@localhost:5432/urbanflow",
+        ingestion_key="i" * 48,
+        jwt_secret="j" * 48,
+        environment="production",
+        camera_stream_encryption_key=Fernet.generate_key().decode(),
+    )
+    assert settings.environment == "production"
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"jwt_secret": "short"},
+        {"ingestion_key": "short"},
+        {"camera_stream_encryption_key": None},
+        {"camera_stream_encryption_key": "not-a-fernet-key"},
+    ],
+)
+def test_production_settings_reject_weak_or_missing_secrets(overrides):
+    values = {
+        "database_url": "postgresql+psycopg2://urbanflow:urbanflow@localhost:5432/urbanflow",
+        "ingestion_key": "i" * 48,
+        "jwt_secret": "j" * 48,
+        "environment": "production",
+        "camera_stream_encryption_key": Fernet.generate_key().decode(),
+    }
+    values.update(overrides)
+    with pytest.raises(ValidationError):
+        Settings(**values)
