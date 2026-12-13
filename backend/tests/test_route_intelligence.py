@@ -55,3 +55,25 @@ def test_incidents_are_returned_as_warnings_without_fake_delay():
     incidents = {"b": [{"title": "Flooding reported", "severity": "high"}]}
     result = plan_route_options("a", "b", edges, speeds(["a", "b"]), set(), incidents)
     assert result["routes"][0]["warnings"] == ["Active incident: Flooding reported (high)"]
+
+
+def test_route_geometry_payload_coordinates_are_geojson_order_and_wgs84():
+    from app.main import SegmentGeometryUpdate
+    payload = SegmentGeometryUpdate(coordinates=[(3.379, 6.524), (3.38, 6.525)])
+    assert payload.coordinates[0] == (3.379, 6.524)
+
+
+def test_route_geometry_rejects_out_of_range_coordinates():
+    import pytest
+    from pydantic import ValidationError
+    from app.main import SegmentGeometryUpdate
+    with pytest.raises(ValidationError):
+        SegmentGeometryUpdate(coordinates=[(3.379, 6.524), (200, 6.525)])
+
+
+def test_route_geometry_requires_two_distinct_vertices():
+    import pytest
+    from pydantic import ValidationError
+    from app.main import SegmentGeometryUpdate
+    with pytest.raises(ValidationError):
+        SegmentGeometryUpdate(coordinates=[(3.379, 6.524), (3.379, 6.524)])
