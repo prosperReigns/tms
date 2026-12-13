@@ -22,3 +22,7 @@ mobile/.expo/
 mobile/dist/
 mobile/android/
 mobile/ios/
+
+# Production secrets, local database backups and TLS state
+.env.production
+backups/
