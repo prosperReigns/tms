@@ -6,7 +6,7 @@ const API = import.meta.env.VITE_API_URL || "http://localhost:8000";
 const GEOCODER = "https://photon.komoot.io/api/";
 type Coordinate = { latitude: number; longitude: number };
 type Place = { label: string; coordinate: Coordinate; detail: string };
-type RouteSegment = { segment_id: string; name: string; area: string | null; latitude: number; longitude: number; speed_source: string; speed_kph: number; incidents: { title: string; type: string; severity: string; status: string }[] };
+type RouteSegment = { segment_id: string; name: string; area: string | null; latitude: number; longitude: number; geometry: [number, number][] | null; geometry_source: string; speed_source: string; speed_kph: number; incidents: { title: string; type: string; severity: string; status: string }[] };
 type PlannedRoute = { rank: number; estimated_minutes: number; distance_km: number; segment_count: number; measured_speed_segments: number; fallback_speed_segments: number; data_quality: string; segments: RouteSegment[]; warnings: string[] };
 type RouteResponse = { generated_at: string; routes: PlannedRoute[]; routing_method: string; limitations: string[] };
 function FitRoute({ points }: { points: [number, number][] }) {
@@ -73,7 +73,7 @@ export default function Navigate() {
   const originPoint = useMemo(() => parsePoint(origin) || originPlace, [origin, originPlace]);
   const destinationPoint = useMemo(() => parsePoint(destination) || destinationPlace, [destination, destinationPlace]);
   const route = result?.routes[selected] ?? null;
-  const points = useMemo(() => route?.segments.map((item) => [item.latitude, item.longitude] as [number, number]) ?? [], [route]);
+  const points = useMemo(() => route?.segments.flatMap((item) => item.geometry?.length ? item.geometry : [[item.latitude, item.longitude] as [number, number]]) ?? [], [route]);
   const requestRoute = useCallback(async (silent = false) => {
     if (!originPoint || !destinationPoint) {
       if (!silent) setError("Choose a starting point and destination from the place suggestions, or enter valid coordinates.");
