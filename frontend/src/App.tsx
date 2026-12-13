@@ -3,7 +3,7 @@ import { MapContainer, TileLayer, CircleMarker, Popup, Polyline, useMap, useMapE
 import * as L from "leaflet";
 import { Activity, AlertTriangle, ArrowUpRight, CarFront, Clock3, Layers3, MapPin, Radio, RefreshCw, Search, ShieldCheck, Signal, TrafficCone, LogIn, LogOut, Plus, Users, ClipboardList, X, Camera, Navigation } from "lucide-react";
 
-const API = import.meta.env.VITE_API_URL || "http://localhost:8000";
+const API = import.meta.env.VITE_API_URL ?? "http://localhost:8000";
 type Condition = "free_flow" | "moderate" | "heavy" | "severe" | "unknown";
 type TrafficSegment = { segment_id: string; segment_name: string; area: string | null; condition: Condition; average_speed_kph: number | null; vehicle_count: number; observed_at: string };
 type Summary = { monitored_segments: number; conditions: Record<Condition, number>; segments: TrafficSegment[] };
