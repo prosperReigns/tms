@@ -174,6 +174,18 @@ class RoadConnection(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class TurnRestriction(Base):
+    __tablename__ = "turn_restrictions"
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    incoming_connection_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("road_connections.id", ondelete="CASCADE"), nullable=False, index=True)
+    outgoing_connection_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("road_connections.id", ondelete="CASCADE"), nullable=False, index=True)
+    restriction_type: Mapped[str] = mapped_column(String(20), nullable=False)
+    description: Mapped[str] = mapped_column(String(500), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_by: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class TrafficObservation(Base):
     __tablename__ = "traffic_observations"
     id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
@@ -303,6 +315,24 @@ class RoadConnectionOut(BaseModel):
     from_segment_id: UUID
     to_segment_id: UUID
     distance_km: float
+    is_active: bool
+    created_at: datetime
+    model_config = ConfigDict(from_attributes=True)
+
+
+class TurnRestrictionCreate(BaseModel):
+    incoming_connection_id: UUID
+    outgoing_connection_id: UUID
+    restriction_type: str = Field(pattern="^(prohibited|only)$")
+    description: str = Field(min_length=4, max_length=500)
+
+
+class TurnRestrictionOut(BaseModel):
+    id: UUID
+    incoming_connection_id: UUID
+    outgoing_connection_id: UUID
+    restriction_type: str
+    description: str
     is_active: bool
     created_at: datetime
     model_config = ConfigDict(from_attributes=True)
@@ -1265,6 +1295,67 @@ def archive_road_connection(
 
 
 
+@app.post("/api/v1/turn-restrictions", response_model=TurnRestrictionOut, status_code=201)
+def create_turn_restriction(
+    payload: TurnRestrictionCreate,
+    db=Depends(get_db),
+    actor: User = Depends(require_roles(UserRole.admin, UserRole.operator)),
+):
+    if payload.incoming_connection_id == payload.outgoing_connection_id:
+        raise HTTPException(status_code=422, detail="A turn restriction must reference two different road connections")
+    incoming = db.get(RoadConnection, payload.incoming_connection_id)
+    outgoing = db.get(RoadConnection, payload.outgoing_connection_id)
+    if incoming is None or outgoing is None or not incoming.is_active or not outgoing.is_active:
+        raise HTTPException(status_code=404, detail="Both referenced road connections must exist and be active")
+    if incoming.to_segment_id != outgoing.from_segment_id:
+        raise HTTPException(status_code=422, detail="The incoming connection must end at the segment where the outgoing connection begins")
+    duplicate = db.scalar(select(TurnRestriction).where(
+        TurnRestriction.incoming_connection_id == incoming.id,
+        TurnRestriction.outgoing_connection_id == outgoing.id,
+        TurnRestriction.is_active.is_(True),
+    ))
+    if duplicate:
+        raise HTTPException(status_code=409, detail="An active turn rule already exists for this movement")
+    rule = TurnRestriction(**payload.model_dump(), created_by=actor.id)
+    db.add(rule)
+    audit(db, actor, "turn_restriction.created", "turn_restriction", details={
+        "incoming_connection_id": str(incoming.id),
+        "outgoing_connection_id": str(outgoing.id),
+        "restriction_type": payload.restriction_type,
+        "description": payload.description,
+    })
+    db.commit()
+    db.refresh(rule)
+    return rule
+
+
+@app.get("/api/v1/turn-restrictions", response_model=list[TurnRestrictionOut])
+def list_turn_restrictions(
+    include_inactive: bool = False,
+    db=Depends(get_db),
+    _actor: User = Depends(require_roles(UserRole.admin, UserRole.operator, UserRole.analyst, UserRole.viewer)),
+):
+    query = select(TurnRestriction).order_by(TurnRestriction.created_at.desc())
+    if not include_inactive:
+        query = query.where(TurnRestriction.is_active.is_(True))
+    return list(db.scalars(query))
+
+
+@app.delete("/api/v1/turn-restrictions/{restriction_id}", status_code=204)
+def archive_turn_restriction(
+    restriction_id: UUID,
+    db=Depends(get_db),
+    actor: User = Depends(require_roles(UserRole.admin, UserRole.operator)),
+):
+    rule = db.get(TurnRestriction, restriction_id)
+    if rule is None or not rule.is_active:
+        raise HTTPException(status_code=404, detail="Active turn restriction not found")
+    rule.is_active = False
+    audit(db, actor, "turn_restriction.archived", "turn_restriction", str(rule.id))
+    db.commit()
+    return None
+
+
 @app.get("/api/v1/road-network/validation")
 def validate_road_network(
     db=Depends(get_db),
@@ -1361,9 +1452,16 @@ def plan_routes(
         "id": str(edge.id), "from": str(edge.from_segment_id), "to": str(edge.to_segment_id),
         "distance_km": float(edge.distance_km),
     } for edge in connections]
+    active_turn_rules = list(db.scalars(select(TurnRestriction).where(TurnRestriction.is_active.is_(True))))
+    turn_restrictions = [{
+        "incoming_connection_id": str(rule.incoming_connection_id),
+        "outgoing_connection_id": str(rule.outgoing_connection_id),
+        "restriction_type": rule.restriction_type,
+        "is_active": True,
+    } for rule in active_turn_rules]
     result = plan_route_options(
         origin_id, destination_id, graph_edges, speed_inputs, closed_segments,
-        incident_by_segment, alternatives=alternatives,
+        incident_by_segment, alternatives=alternatives, turn_restrictions=turn_restrictions,
     )
     if not result["routes"]:
         raise HTTPException(status_code=422, detail=result["reason"])
@@ -1391,7 +1489,7 @@ def plan_routes(
         "origin": {"latitude": origin_latitude, "longitude": origin_longitude, "snapped_segment_id": origin_id, "snap_distance_km": round(origin_snap, 3)},
         "destination": {"latitude": destination_latitude, "longitude": destination_longitude, "snapped_segment_id": destination_id, "snap_distance_km": round(destination_snap, 3)},
         "routes": result["routes"],
-        "routing_method": "Dijkstra shortest travel-time path over explicitly configured directed road connections; up to three alternatives generated by edge exclusion.",
+        "routing_method": "Dijkstra shortest travel-time path over explicitly configured directed road connections and operator-configured junction turn restrictions; up to three alternatives generated by edge exclusion.",
         "limitations": ["Routes are only as complete as the operator-configured road graph.", "Road centerlines are returned only where an operator has supplied geometry; other sections use representative points and must not be treated as precise road paths.", "Missing measured speeds use a segment's configured free-flow reference; segments without either are excluded.", "Reported active road closures block affected segments; other incidents are shown as warnings and are not assigned invented delay penalties.", "Maneuvers are inferred only where consecutive operator-supplied centerlines meet within 40 metres and are digitized in the directed travel direction; gaps or missing geometry produce no instruction.", "This is a pilot route planner, not turn-by-turn navigation or a guaranteed live ETA."],
     }
 
