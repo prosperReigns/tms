@@ -37,10 +37,23 @@ class Settings(BaseSettings):
     vision_inference_every_n_frames: int = 3
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
+    @model_validator(mode="after")
+    def validate_production_secrets(self):
+        if self.environment == "production":
+            if len(self.jwt_secret) < 32 or self.jwt_secret == "CHANGE-ME-BEFORE-DEPLOYMENT":
+                raise ValueError("Production JWT_SECRET must contain at least 32 characters")
+            if len(self.ingestion_key) < 32:
+                raise ValueError("Production INGESTION_KEY must contain at least 32 characters")
+            if not self.camera_stream_encryption_key:
+                raise ValueError("CAMERA_STREAM_ENCRYPTION_KEY is required in production")
+            try:
+                Fernet(self.camera_stream_encryption_key.encode())
+            except (TypeError, ValueError) as exc:
+                raise ValueError("CAMERA_STREAM_ENCRYPTION_KEY must be a valid Fernet key") from exc
+        return self
+
 
 settings = Settings()
-if settings.environment == "production" and settings.jwt_secret == "CHANGE-ME-BEFORE-DEPLOYMENT":
-    raise RuntimeError("JWT_SECRET must be set to a strong random value in production")
 engine = create_engine(settings.database_url, pool_pre_ping=True)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 password_hash = PasswordHash.recommended()
