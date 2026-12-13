@@ -57,9 +57,10 @@ export default function App() {
   const [busy,setBusy]=useState(false); const [refreshing,setRefreshing]=useState(false); const [error,setError]=useState("");
   const [notice,setNotice]=useState(""); const [autoRefresh,setAutoRefresh]=useState(true); const [updated,setUpdated]=useState("");
   const [currentPosition,setCurrentPosition]=useState<Point|null>(null); const [navigating,setNavigating]=useState(false); const [offRoute,setOffRoute]=useState(false); const [navigationMessage,setNavigationMessage]=useState("");
-  const locationWatch=React.useRef<Location.LocationSubscription|null>(null); const offRouteSamples=React.useRef(0); const mapRef=React.useRef<WebView>(null); const announcedOffRoute=React.useRef(false);
+  const locationWatch=React.useRef<Location.LocationSubscription|null>(null); const offRouteSamples=React.useRef(0); const mapRef=React.useRef<WebView>(null); const announcedOffRoute=React.useRef(false); const routeRef=React.useRef<Route|null>(route);
   const route=plan?.routes[selected]??null;
   const mapHtml=useMemo(()=>MAP_HTML(route,origin,destination),[route,origin,destination]);
+  useEffect(()=>{routeRef.current=route;},[route]);
   useEffect(()=>{if(currentPosition){mapRef.current?.injectJavaScript("window.updateCurrentLocation && window.updateCurrentLocation("+currentPosition.latitude+","+currentPosition.longitude+");true;");}},[currentPosition]);
   const chooseOrigin=(place:Place)=>{setOriginText(place.label);setOrigin(place.point);};
   const chooseDestination=(place:Place)=>{setDestinationText(place.label);setDestination(place.point);};
@@ -105,7 +106,7 @@ export default function App() {
       locationWatch.current?.remove();
       const subscription=await Location.watchPositionAsync({accuracy:Location.Accuracy.High,timeInterval:5000,distanceInterval:15},position=>{
         const next={latitude:position.coords.latitude,longitude:position.coords.longitude};setCurrentPosition(next);
-        const distance=distanceToRouteKm(next,route);
+        const activeRoute=routeRef.current;if(!activeRoute)return;const distance=distanceToRouteKm(next,activeRoute);
         if(distance>0.25){offRouteSamples.current+=1;}else{offRouteSamples.current=0;if(announcedOffRoute.current){announcedOffRoute.current=false;setOffRoute(false);setNavigationMessage("Your GPS position is near the mapped route reference points again.");}}
         if(offRouteSamples.current>=3&&!announcedOffRoute.current){announcedOffRoute.current=true;setOffRoute(true);setNavigationMessage("GPS is more than 250 metres from the mapped route reference points. Check your position and consider recalculating.");Speech.speak("You may be away from the planned route. Please check your route.");}
       });
