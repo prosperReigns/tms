@@ -79,6 +79,7 @@ function App() {
   const [routeBusy, setRouteBusy] = useState(false);
   const [roadConnections, setRoadConnections] = useState<RoadConnection[]>([]);
   const [connectionForm, setConnectionForm] = useState({ from_segment_id: "", to_segment_id: "", distance_km: "" });
+  const [networkValidation, setNetworkValidation] = useState<NetworkValidation | null>(null); const [topologyBusy, setTopologyBusy] = useState(false);
 
   const [issuedDeviceKey, setIssuedDeviceKey] = useState("");
   const [deviceForm, setDeviceForm] = useState({ name: "", device_type: "camera" as "camera" | "gps", external_id: "", segment_id: "" });
