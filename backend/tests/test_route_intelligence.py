@@ -108,3 +108,45 @@ def test_maneuver_is_not_invented_for_missing_or_disconnected_geometry():
         ["a", "b"],
         {"a": [(3, 6), (3.001, 6)], "b": [(3.01, 6.01), (3.01, 6.011)]},
         {("a", "b"): 0.5}) == []
+
+
+def test_topology_validation_accepts_connected_directed_centerlines():
+    from app.route_intelligence import validate_road_network_topology
+    result = validate_road_network_topology([
+        {"id": "a", "name": "A", "has_location": True, "geometry": [(3.0, 6.0), (3.001, 6.0)]},
+        {"id": "b", "name": "B", "has_location": True, "geometry": [(3.001, 6.0), (3.001, 6.001)]},
+    ], [{"id": "ab", "from": "a", "to": "b"}])
+    assert result["summary"]["geometrically_verified_connections"] == 1
+    assert result["summary"]["errors"] == 0
+    assert result["issues"] == []
+
+
+def test_topology_validation_flags_likely_reversed_centerline():
+    from app.route_intelligence import validate_road_network_topology
+    result = validate_road_network_topology([
+        {"id": "a", "name": "A", "has_location": True, "geometry": [(3.0, 6.0), (3.001, 6.0)]},
+        {"id": "b", "name": "B", "has_location": True, "geometry": [(3.002, 6.0), (3.001, 6.0)]},
+    ], [{"id": "ab", "from": "a", "to": "b"}])
+    assert result["issues"][0]["code"] == "possible_centerline_direction_mismatch"
+    assert result["summary"]["disconnected_connections"] == 1
+
+
+def test_topology_validation_reports_missing_geometry_and_isolated_segments():
+    from app.route_intelligence import validate_road_network_topology
+    result = validate_road_network_topology([
+        {"id": "a", "name": "A", "has_location": True, "geometry": None},
+        {"id": "b", "name": "B", "has_location": False, "geometry": None},
+    ], [])
+    codes = {item["code"] for item in result["issues"]}
+    assert {"missing_centerline", "missing_map_location", "isolated_segment"} <= codes
+    assert result["summary"]["weakly_connected_components"] == 2
+
+
+def test_topology_validation_rejects_junction_beyond_tolerance():
+    from app.route_intelligence import validate_road_network_topology
+    result = validate_road_network_topology([
+        {"id": "a", "name": "A", "has_location": True, "geometry": [(3.0, 6.0), (3.001, 6.0)]},
+        {"id": "b", "name": "B", "has_location": True, "geometry": [(3.002, 6.0), (3.003, 6.0)]},
+    ], [{"id": "ab", "from": "a", "to": "b"}])
+    assert result["summary"]["disconnected_connections"] == 1
+    assert result["issues"][0]["code"] == "disconnected_junction"
