@@ -71,3 +71,19 @@ jobs:
           node-version: "22"
       - run: npm install
       - run: npm run typecheck
+
+  operations:
+    runs-on: ubuntu-latest
+    env:
+      POSTGRES_DB: urbanflow
+      POSTGRES_USER: urbanflow
+      POSTGRES_PASSWORD: ci-only-postgres-password
+      INGESTION_KEY: ci-only-ingestion-key
+      JWT_SECRET: ci-only-jwt-secret-for-compose-validation
+      CAMERA_STREAM_ENCRYPTION_KEY: MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate operational scripts
+        run: bash -n scripts/backup-db.sh scripts/restore-db.sh
+      - name: Validate Docker Compose configuration
+        run: docker compose config --quiet
