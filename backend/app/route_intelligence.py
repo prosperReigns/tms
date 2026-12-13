@@ -1,5 +1,6 @@
 """Explainable route planning over a directed, operator-configured road graph."""
 from heapq import heappop, heappush
+from itertools import count
 from math import asin, cos, radians, sin, sqrt
 
 
@@ -39,10 +40,11 @@ def _shortest_path(origin, destination, edges, speed_inputs, closed_segments, ba
 
     # State includes the connection used to enter the current segment.
     initial = (origin, None)
-    queue = [(0.0, origin, None, [origin], [])]
+    sequence = count()
+    queue = [(0.0, next(sequence), origin, None, [origin], [])]
     best = {initial: 0.0}
     while queue:
-        cost, node, incoming_edge, path, used_edges = heappop(queue)
+        cost, _, node, incoming_edge, path, used_edges = heappop(queue)
         if cost != best.get((node, incoming_edge)):
             continue
         if node == destination:
@@ -58,7 +60,7 @@ def _shortest_path(origin, destination, edges, speed_inputs, closed_segments, ba
             next_state = (target, edge_id)
             if next_cost < best.get(next_state, float("inf")):
                 best[next_state] = next_cost
-                heappush(queue, (next_cost, target, edge_id, path + [target],
+                heappush(queue, (next_cost, next(sequence), target, edge_id, path + [target],
                                  used_edges + [{"id": edge_id, "distance_km": distance, "minutes": minutes}]))
     return None
 
