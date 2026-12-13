@@ -359,3 +359,12 @@ The route API returns an optional `maneuvers` array for transitions between cons
 An instruction is emitted only when both centerlines are operator-supplied, contain at least two vertices, are digitized in the direction represented by the directed road connection, and their connecting endpoints are within 40 metres. Missing or disconnected geometry produces no maneuver rather than a guessed instruction. The distance is cumulative configured connection distance, not GPS-derived distance-to-turn. Web and mobile clients display these geometry-backed junction hints.
 
 This is an initial geometry-derived guidance layer, not navigation-grade turn-by-turn guidance. It does not model lane choice, turn restrictions, complex junction layouts, roundabouts, road access rules or live distance-to-maneuver. Operators must verify line orientation, junction alignment and road connectivity against authoritative data and field journeys before relying on the hints.
+
+
+### Road network topology validation workspace
+
+Administrators and operators can run a read-only diagnostic from **Command → Road network → Validate road network**. The authenticated endpoint `GET /api/v1/road-network/validation` checks active segments and directed connections for missing representative locations, missing centerlines, isolated segments, disconnected weak components, connections referencing inactive/missing segments, and likely centerline direction mismatches.
+
+For each directed edge, the expected junction is the final coordinate of the source LineString to the first coordinate of the target LineString. A gap of at most 40 metres is reported as geometrically verified. If another endpoint pairing is within tolerance and closer, the diagnostic flags a possible direction mismatch; otherwise it reports a disconnected junction. The response includes per-segment connection degrees and issue counts. This is a review aid, not an automatic repair tool: it never reverses geometry, creates connections, or invents missing road data.
+
+The API is restricted to administrators and operators. The CORS policy also permits the existing operator geometry `PUT` endpoint from the configured web client.
