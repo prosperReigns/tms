@@ -1,5 +1,6 @@
 """Add optional operator-supplied WGS84 road centerlines."""
 from alembic import op
+import sqlalchemy as sa
 from geoalchemy2 import Geometry
 
 revision = "0012_road_centerlines"
@@ -9,7 +10,7 @@ depends_on = None
 
 
 def upgrade():
-    op.add_column("road_segments", __import__("sqlalchemy").Column(
+    op.add_column("road_segments", sa.Column(
         "route_geometry",
         Geometry(geometry_type="LINESTRING", srid=4326, spatial_index=False),
         nullable=True,
