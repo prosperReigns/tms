@@ -7,7 +7,8 @@ const GEOCODER = "https://photon.komoot.io/api/";
 type Coordinate = { latitude: number; longitude: number };
 type Place = { label: string; coordinate: Coordinate; detail: string };
 type RouteSegment = { segment_id: string; name: string; area: string | null; latitude: number; longitude: number; geometry: [number, number][] | null; geometry_source: string; speed_source: string; speed_kph: number; incidents: { title: string; type: string; severity: string; status: string }[] };
-type PlannedRoute = { rank: number; estimated_minutes: number; distance_km: number; segment_count: number; measured_speed_segments: number; fallback_speed_segments: number; data_quality: string; segments: RouteSegment[]; warnings: string[] };
+type Maneuver = { type: string; instruction: string; turn_angle_degrees: number; from_segment_id: string; to_segment_id: string; junction: Coordinate; distance_from_route_start_km: number; geometry_gap_m: number };
+type PlannedRoute = { maneuvers: Maneuver[]; rank: number; estimated_minutes: number; distance_km: number; segment_count: number; measured_speed_segments: number; fallback_speed_segments: number; data_quality: string; segments: RouteSegment[]; warnings: string[] };
 type RouteResponse = { generated_at: string; routes: PlannedRoute[]; routing_method: string; limitations: string[] };
 function FitRoute({ points }: { points: [number, number][] }) {
   const map = useMap();
@@ -159,6 +160,7 @@ export default function Navigate() {
             {route && <div className="navigate-detail">
               <b>Route conditions</b>
               {route.warnings.length ? route.warnings.map((warning, i) => <p className="route-warning" key={i}><AlertTriangle size={14}/>{warning}</p>) : <p className="route-clear">No active incident warnings are linked to these road sections.</p>}
+              {route.maneuvers?.length > 0 && <div className="route-maneuvers"><b>Geometry-backed junction guidance</b>{route.maneuvers.map((m, i) => <p key={`${m.from_segment_id}-${m.to_segment_id}-${i}`}><Navigation size={13}/><span>{m.instruction}<small>{m.distance_from_route_start_km} km from route start · {m.geometry_gap_m} m centreline gap</small></span></p>)}</div>}
               <div className="route-segment-list">{route.segments.map((segment) => <div key={segment.segment_id}><span>{segment.name}{segment.area ? ` · ${segment.area}` : ""}</span><small>{segment.speed_kph} km/h · {segment.speed_source === "measured" ? "measured" : "calibrated estimate"}</small></div>)}</div>
             </div>}
           </div>}
