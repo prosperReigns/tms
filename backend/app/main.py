@@ -1200,8 +1200,9 @@ def plan_routes(
         func.ST_Y(RoadSegment.location).label("latitude"),
         func.ST_AsGeoJSON(RoadSegment.route_geometry).label("route_geometry"),
     ).where(RoadSegment.is_active.is_(True), RoadSegment.location.is_not(None))).all()
-    coords = {str(row.id): (float(row.latitude), float(row.longitude)) for row in coordinates}
-    geometry_by_id = {str(row.id): (json.loads(row.route_geometry)["coordinates"] if row.route_geometry else None) for row in coordinates}
+    coordinate_rows = list(coordinates)
+    coords = {str(row.id): (float(row.latitude), float(row.longitude)) for row in coordinate_rows}
+    geometry_by_id = {str(row.id): (json.loads(row.route_geometry)["coordinates"] if row.route_geometry else None) for row in coordinate_rows}
     segment_by_id = {str(segment.id): segment for segment in segments}
     origin_id = min(coords, key=lambda key: haversine_km(origin_latitude, origin_longitude, *coords[key]))
     destination_id = min(coords, key=lambda key: haversine_km(destination_latitude, destination_longitude, *coords[key]))
