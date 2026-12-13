@@ -368,3 +368,20 @@ Administrators and operators can run a read-only diagnostic from **Command → R
 For each directed edge, the expected junction is the final coordinate of the source LineString to the first coordinate of the target LineString. A gap of at most 40 metres is reported as geometrically verified. If another endpoint pairing is within tolerance and closer, the diagnostic flags a possible direction mismatch; otherwise it reports a disconnected junction. The response includes per-segment connection degrees and issue counts. This is a review aid, not an automatic repair tool: it never reverses geometry, creates connections, or invents missing road data.
 
 The API is restricted to administrators and operators. The CORS policy also permits the existing operator geometry `PUT` endpoint from the configured web client.
+
+
+### Road geometry GeoJSON import and export
+
+The **Command → Road network → Road geometry import / export** workspace supports a controlled centerline round-trip:
+
+1. Use **Export existing GeoJSON** to download active operator-supplied centerlines. The exported GeoJSON FeatureCollection includes each existing segment's UUID as both `segment_id` and `id`, plus its name and area.
+2. Edit the LineString geometries in a GIS tool while preserving the segment ID property. Coordinates must remain WGS84 longitude/latitude order.
+3. Select the edited `.geojson` or `.json` file. The browser checks the FeatureCollection, LineString type, matching active segment IDs, duplicate IDs, WGS84 bounds, vertex counts and file size, then previews the lines on an OpenStreetMap map.
+4. Explicitly confirm **Confirm and import centerlines** to replace the selected centerlines. The server independently validates the payload and applies the complete batch in one database transaction. If any segment ID is unknown or archived, the whole import is rejected without changing any geometry.
+5. Run **Validate road network** and review junction alignment and topology issues before relying on the data for route planning.
+
+The API is restricted to administrators and operators:
+- `GET /api/v1/segments/geometry/geojson` — export active centerlines as GeoJSON.
+- `PUT /api/v1/segments/geometry/bulk` — atomically import 1–200 existing active segment geometries. Each item contains `segment_id` and `coordinates`; each LineString has 2–5,000 vertices.
+
+This workflow does not create road segments, connections or inferred geometry. It does not automatically reverse lines, snap endpoints, repair intersections or certify source accuracy. Import only authoritative or field-verified road centerlines; the preview is a visual review aid, not proof of positional accuracy. Existing geometry for each selected segment is overwritten only after explicit confirmation.
