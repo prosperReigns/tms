@@ -82,3 +82,64 @@ def plan_route_options(origin, destination, edges, speed_inputs, closed_segments
                          for item in segment_details for incident in item["incidents"]],
         })
     return {"routes": routes, "reason": None}
+
+
+def _bearing_degrees(start, end):
+    """Initial bearing clockwise from north; points are (longitude, latitude)."""
+    lon1, lat1 = radians(start[0]), radians(start[1])
+    lon2, lat2 = radians(end[0]), radians(end[1])
+    d_lon = lon2 - lon1
+    y = sin(d_lon) * cos(lat2)
+    x = cos(lat1) * sin(lat2) - sin(lat1) * cos(lat2) * cos(d_lon)
+    from math import atan2
+    return (atan2(y, x) * 180 / 3.141592653589793 + 360) % 360
+
+
+def classify_turn(incoming_bearing, outgoing_bearing):
+    """Classify a signed heading change. Positive angles are right turns."""
+    delta = (outgoing_bearing - incoming_bearing + 180) % 360 - 180
+    magnitude = abs(delta)
+    if magnitude < 25:
+        kind, instruction = "straight", "Continue straight"
+    elif magnitude < 45:
+        kind = "slight_right" if delta > 0 else "slight_left"
+        instruction = "Bear right" if delta > 0 else "Bear left"
+    elif magnitude < 135:
+        kind = "right" if delta > 0 else "left"
+        instruction = "Turn right" if delta > 0 else "Turn left"
+    elif magnitude < 170:
+        kind = "sharp_right" if delta > 0 else "sharp_left"
+        instruction = "Make a sharp right" if delta > 0 else "Make a sharp left"
+    else:
+        kind, instruction = "uturn", "Make a U-turn"
+    return {"type": kind, "instruction": instruction, "turn_angle_degrees": round(delta, 1)}
+
+
+def build_route_maneuvers(segment_ids, geometries, edge_distances, junction_tolerance_m=40):
+    """Infer maneuvers only where directed operator centerlines meet."""
+    maneuvers = []
+    distance_so_far = 0.0
+    for source, target in zip(segment_ids, segment_ids[1:]):
+        source_line, target_line = geometries.get(source), geometries.get(target)
+        connection_distance = edge_distances.get((source, target))
+        if not source_line or not target_line or connection_distance is None:
+            distance_so_far += connection_distance or 0.0
+            continue
+        if len(source_line) < 2 or len(target_line) < 2:
+            distance_so_far += connection_distance
+            continue
+        incoming_start, junction_a = source_line[-2], source_line[-1]
+        junction_b, outgoing_end = target_line[0], target_line[1]
+        gap = haversine_km(junction_a[1], junction_a[0], junction_b[1], junction_b[0]) * 1000
+        if gap <= junction_tolerance_m:
+            turn = classify_turn(_bearing_degrees(incoming_start, junction_a),
+                                 _bearing_degrees(junction_b, outgoing_end))
+            maneuvers.append({
+                **turn, "from_segment_id": source, "to_segment_id": target,
+                "junction": {"latitude": (junction_a[1] + junction_b[1]) / 2,
+                             "longitude": (junction_a[0] + junction_b[0]) / 2},
+                "distance_from_route_start_km": round(distance_so_far + connection_distance, 3),
+                "geometry_gap_m": round(gap, 1),
+            })
+        distance_so_far += connection_distance
+    return maneuvers
