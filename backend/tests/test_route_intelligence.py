@@ -192,3 +192,55 @@ def test_bulk_geometry_import_limits_batch_size_and_rejects_invalid_wgs84():
             {"segment_id": uuid4(), "coordinates": [[3.0, 6.0], [3.1, 6.1]]}
             for _ in range(201)
         ])
+
+
+def test_route_planner_avoids_explicitly_prohibited_turn():
+    from app.route_intelligence import plan_route_options
+    edges = [
+        {"id": "ab", "from": "a", "to": "b", "distance_km": 1},
+        {"id": "bc", "from": "b", "to": "c", "distance_km": 1},
+        {"id": "bd", "from": "b", "to": "d", "distance_km": 1},
+        {"id": "ce", "from": "c", "to": "e", "distance_km": 1},
+        {"id": "de", "from": "d", "to": "e", "distance_km": 1},
+    ]
+    speeds = {key: {"speed_kph": 60, "source": "calibrated_fallback"}
+              for key in ["a", "b", "c", "d", "e"]}
+    rules = [{"incoming_connection_id": "ab", "outgoing_connection_id": "bc",
+              "restriction_type": "prohibited"}]
+    result = plan_route_options("a", "e", edges, speeds, set(), {}, alternatives=1,
+                                turn_restrictions=rules)
+    assert result["routes"][0]["segments"][0]["segment_id"] == "a"
+    assert [item["segment_id"] for item in result["routes"][0]["segments"]] == ["a", "b", "d", "e"]
+
+
+def test_only_turn_rule_allows_listed_movement_and_blocks_other_exit():
+    from app.route_intelligence import plan_route_options
+    edges = [
+        {"id": "ab", "from": "a", "to": "b", "distance_km": 1},
+        {"id": "bc", "from": "b", "to": "c", "distance_km": 1},
+        {"id": "bd", "from": "b", "to": "d", "distance_km": 1},
+        {"id": "ce", "from": "c", "to": "e", "distance_km": 1},
+        {"id": "de", "from": "d", "to": "e", "distance_km": 1},
+    ]
+    speeds = {key: {"speed_kph": 60, "source": "calibrated_fallback"}
+              for key in ["a", "b", "c", "d", "e"]}
+    rules = [{"incoming_connection_id": "ab", "outgoing_connection_id": "bc",
+              "restriction_type": "only"}]
+    result = plan_route_options("a", "e", edges, speeds, set(), {}, alternatives=1,
+                                turn_restrictions=rules)
+    assert [item["segment_id"] for item in result["routes"][0]["segments"]] == ["a", "b", "c", "e"]
+
+
+def test_prohibited_turn_can_make_destination_unreachable():
+    from app.route_intelligence import plan_route_options
+    edges = [
+        {"id": "ab", "from": "a", "to": "b", "distance_km": 1},
+        {"id": "bc", "from": "b", "to": "c", "distance_km": 1},
+    ]
+    speeds = {key: {"speed_kph": 40, "source": "calibrated_fallback"} for key in ["a", "b", "c"]}
+    rules = [{"incoming_connection_id": "ab", "outgoing_connection_id": "bc",
+              "restriction_type": "prohibited"}]
+    result = plan_route_options("a", "c", edges, speeds, set(), {}, alternatives=1,
+                                turn_restrictions=rules)
+    assert result["routes"] == []
+    assert "No connected route" in result["reason"]
