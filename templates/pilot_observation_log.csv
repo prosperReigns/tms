@@ -1,0 +1,1 @@
+observed_at,timezone,corridor_id,segment_id,site_code,direction,interval_minutes,cars,motorcycles,buses,trucks,other_vehicles,total_vehicles,weather,roadworks_or_incident,observer_station_code,second_observer_check,notes
