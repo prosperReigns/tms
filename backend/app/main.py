@@ -520,7 +520,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:8080"],
     allow_credentials=False,
-    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization", "X-Ingestion-Key", "X-Device-Key"],
 )
 
@@ -1173,6 +1173,34 @@ def archive_road_connection(
     audit(db, actor, "road_connection.archived", "road_connection", str(connection.id))
     db.commit()
     return None
+
+
+
+
+@app.get("/api/v1/road-network/validation")
+def validate_road_network(
+    db=Depends(get_db),
+    _actor: User = Depends(require_roles(UserRole.admin, UserRole.operator)),
+):
+    """Read-only diagnostics for mapped segments, centerlines and directed junctions."""
+    from app.route_intelligence import validate_road_network_topology
+    rows = db.execute(select(
+        RoadSegment.id, RoadSegment.name, RoadSegment.area,
+        func.ST_AsGeoJSON(RoadSegment.location).label("location_geojson"),
+        func.ST_AsGeoJSON(RoadSegment.route_geometry).label("route_geojson"),
+    ).where(RoadSegment.is_active.is_(True)).order_by(RoadSegment.name)).all()
+    segments = [{
+        "id": str(row.id), "name": row.name, "area": row.area,
+        "has_location": row.location_geojson is not None,
+        "geometry": json.loads(row.route_geojson)["coordinates"] if row.route_geojson else None,
+    } for row in rows]
+    connections = [{
+        "id": str(edge.id), "from": str(edge.from_segment_id), "to": str(edge.to_segment_id),
+        "distance_km": float(edge.distance_km),
+    } for edge in db.scalars(select(RoadConnection).where(RoadConnection.is_active.is_(True)))]
+    result = validate_road_network_topology(segments, connections, endpoint_tolerance_m=40)
+    result["generated_at"] = datetime.now(timezone.utc).isoformat()
+    return result
 
 
 @app.get("/api/v1/routes/plan")
