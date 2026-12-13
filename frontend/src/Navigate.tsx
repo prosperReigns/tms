@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { MapContainer, TileLayer, CircleMarker, Popup, Polyline, useMap } from "react-leaflet";
 import { ArrowLeft, LocateFixed, Navigation, RefreshCw, Route as RouteIcon, AlertTriangle, MapPin, ShieldCheck, Search, Clock3, CheckCircle2, Radio } from "lucide-react";
 
@@ -48,7 +48,7 @@ function usePlaceSearch(query: string) {
   }, [query]);
   return { places, searching };
 }
-function PlaceInput({ label, value, onChange, onSelect, icon }: { label: string; value: string; onChange: (v: string) => void; onSelect: (place: Place) => void; icon: React.ReactNode }) {
+function PlaceInput({ label, value, onChange, onSelect, icon }: { label: string; value: string; onChange: (v: string) => void; onSelect: (place: Place) => void; icon: ReactNode }) {
   const { places, searching } = usePlaceSearch(value);
   const [open, setOpen] = useState(false);
   return <div className="navigate-place-wrap">
