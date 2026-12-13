@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Platform, Pressable, SafeAreaView, ScrollView, StatusBar, StyleSheet, Text, TextInput, View } from "react-native";
 import * as Location from "expo-location";
+import * as Speech from "expo-speech";
 import { WebView } from "react-native-webview";
 
 const API = process.env.EXPO_PUBLIC_API_URL || "http://localhost:8000";
@@ -11,17 +12,19 @@ type Segment = { segment_id: string; name: string; area: string | null; latitude
 type Route = { rank: number; estimated_minutes: number; distance_km: number; segment_count: number; measured_speed_segments: number; fallback_speed_segments: number; data_quality: string; segments: Segment[]; warnings: string[] };
 type Plan = { generated_at: string; routes: Route[]; limitations: string[] };
 
-const MAP_HTML = (route: Route | null, origin: Point | null, destination: Point | null) => {
+const MAP_HTML = (route: Route | null, origin: Point | null, destination: Point | null, current: Point | null) => {
   const points = route?.segments.map(s => [s.latitude, s.longitude]) ?? [];
   const start = origin ? [origin.latitude, origin.longitude] : [6.5244,3.3792];
   const end = destination ? [destination.latitude,destination.longitude] : null;
+  const live = current ? [current.latitude,current.longitude] : null;
   const routeJson = JSON.stringify(points);
   return `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"><style>*{box-sizing:border-box}html,body,#map{height:100%;width:100%;margin:0;background:#eaf0ee}.leaflet-control-attribution{font-size:8px!important}</style></head><body><div id="map"></div><script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script><script>
 const map=L.map('map',{zoomControl:false}).setView([6.5244,3.3792],12);L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
-const pts=${routeJson}; const start=${JSON.stringify(start)}; const end=${JSON.stringify(end)};
+const pts=${routeJson}; const start=${JSON.stringify(start)}; const end=${JSON.stringify(end)}; const live=${JSON.stringify(live)};
 if(pts.length){const line=L.polyline(pts,{color:'#128568',weight:6,opacity:.9}).addTo(map);pts.forEach((p,i)=>L.circleMarker(p,{radius:i===0||i===pts.length-1?7:4,color:'#fff',weight:2,fillColor:'#128568',fillOpacity:1}).addTo(map).bindPopup('Road section '+(i+1)));const bounds=line.getBounds();if(start)bounds.extend(start);if(end)bounds.extend(end);map.fitBounds(bounds,{padding:[30,30]});}
 if(start)L.circleMarker(start,{radius:8,color:'#fff',weight:2,fillColor:'#2376d2',fillOpacity:1}).addTo(map).bindPopup('Starting point');
 if(end)L.circleMarker(end,{radius:8,color:'#fff',weight:2,fillColor:'#d35c4c',fillOpacity:1}).addTo(map).bindPopup('Destination');
+if(live)L.circleMarker(live,{radius:9,color:'#fff',weight:3,fillColor:'#2368d1',fillOpacity:1}).addTo(map).bindPopup('Your current location');
 </script></body></html>`;
 };
 
@@ -54,8 +57,10 @@ export default function App() {
   const [plan,setPlan]=useState<Plan|null>(null); const [selected,setSelected]=useState(0);
   const [busy,setBusy]=useState(false); const [refreshing,setRefreshing]=useState(false); const [error,setError]=useState("");
   const [notice,setNotice]=useState(""); const [autoRefresh,setAutoRefresh]=useState(true); const [updated,setUpdated]=useState("");
+  const [currentPosition,setCurrentPosition]=useState<Point|null>(null); const [navigating,setNavigating]=useState(false); const [offRoute,setOffRoute]=useState(false); const [navigationMessage,setNavigationMessage]=useState("");
+  const [locationWatch,setLocationWatch]=useState<Location.LocationSubscription|null>(null); const offRouteSamples=React.useRef(0);
   const route=plan?.routes[selected]??null;
-  const mapHtml=useMemo(()=>MAP_HTML(route,origin,destination),[route,origin,destination]);
+  const mapHtml=useMemo(()=>MAP_HTML(route,origin,destination,currentPosition),[route,origin,destination,currentPosition]);
   const chooseOrigin=(place:Place)=>{setOriginText(place.label);setOrigin(place.point);};
   const chooseDestination=(place:Place)=>{setDestinationText(place.label);setDestination(place.point);};
   const currentOrigin=()=>coordinate(originText)||origin;
@@ -79,6 +84,37 @@ export default function App() {
     finally{setBusy(false);setRefreshing(false);}
   },[originText,destinationText,origin,destination,plan,selected]);
   useEffect(()=>{if(!autoRefresh||!plan)return;const timer=setInterval(()=>void findRoute(true),60000);return()=>clearInterval(timer);},[autoRefresh,plan,findRoute]);
+  const distanceToRouteKm=(point:Point, selectedRoute:Route):number=>{
+    const pts=selectedRoute.segments.map(x=>({latitude:x.latitude,longitude:x.longitude}));
+    if(pts.length===0)return Number.POSITIVE_INFINITY;
+    const lat0=point.latitude*Math.PI/180;const sx=111.32*Math.cos(lat0);const sy=110.574;
+    const px=point.longitude*sx,py=point.latitude*sy;let best=Number.POSITIVE_INFINITY;
+    const pairs=pts.length===1?[[pts[0],pts[0]] as const]:pts.slice(0,-1).map((p,i)=>[p,pts[i+1]] as const);
+    for(const [a,b] of pairs){const ax=a.longitude*sx,ay=a.latitude*sy,bx=b.longitude*sx,by=b.latitude*sy,dx=bx-ax,dy=by-ay;
+      const d=dx*dx+dy*dy;const t=d?Math.max(0,Math.min(1,((px-ax)*dx+(py-ay)*dy)/d)):0;
+      best=Math.min(best,Math.hypot(px-(ax+t*dx),py-(ay+t*dy)));}
+    return best;
+  };
+  const stopNavigation=()=>{locationWatch?.remove();setLocationWatch(null);setNavigating(false);setOffRoute(false);offRouteSamples.current=0;setNavigationMessage("Location tracking stopped.");Speech.stop();};
+  const startNavigation=async()=>{
+    if(!route||!destination){setError("Calculate a route and set a destination before starting navigation.");return;}
+    setError("");try{const permission=await Location.requestForegroundPermissionsAsync();
+      if(!permission.granted){setError("Location permission is required for live navigation. The planned route remains available.");return;}
+      const initial=await Location.getCurrentPositionAsync({accuracy:Location.Accuracy.High});
+      const point={latitude:initial.coords.latitude,longitude:initial.coords.longitude};setCurrentPosition(point);setOrigin(point);setOriginText(point.latitude.toFixed(6)+", "+point.longitude.toFixed(6));
+      locationWatch?.remove();
+      const subscription=await Location.watchPositionAsync({accuracy:Location.Accuracy.High,timeInterval:5000,distanceInterval:15},position=>{
+        const next={latitude:position.coords.latitude,longitude:position.coords.longitude};setCurrentPosition(next);
+        const distance=distanceToRouteKm(next,route);
+        if(distance>0.25){offRouteSamples.current+=1;}else{offRouteSamples.current=0;}
+        if(offRouteSamples.current>=3){setOffRoute(true);setNavigationMessage("GPS is more than 250 metres from the mapped route reference points. Check your position and consider recalculating.");}
+      });
+      setLocationWatch(subscription);setNavigating(true);setNavigationMessage("GPS tracking is active. Follow the mapped route and road signs.");
+      Speech.speak("Navigation tracking started. Follow the mapped route and road signs.");
+    }catch(e){setError(e instanceof Error?e.message:"Unable to start location tracking.");}
+  };
+  const recalculateFromCurrent=()=>{if(!currentPosition){setError("Waiting for a GPS position.");return;}setOrigin(currentPosition);setOriginText(currentPosition.latitude.toFixed(6)+", "+currentPosition.longitude.toFixed(6));setOffRoute(false);offRouteSamples.current=0;setNotice("Origin updated. Tap Find routes to recalculate from your current location.");};
+  useEffect(()=>()=>{locationWatch?.remove();Speech.stop();},[locationWatch]);
   const useMyLocation=async()=>{setError("");try{const permission=await Location.requestForegroundPermissionsAsync();if(!permission.granted){setError("Location permission was not granted. You can search for your starting point instead.");return;}
     const pos=await Location.getCurrentPositionAsync({accuracy:Location.Accuracy.Balanced});const point={latitude:pos.coords.latitude,longitude:pos.coords.longitude};setOrigin(point);setOriginText(`${point.latitude.toFixed(6)}, ${point.longitude.toFixed(6)}`);
   }catch{setError("Unable to get your location. Check device location settings or search for a place.");}};
@@ -96,6 +132,7 @@ export default function App() {
       {error!==""&&<View style={styles.error}><Text style={styles.errorText}>{error}</Text></View>}
       {plan&&<View style={styles.card}>
         <View style={styles.resultsHeader}><View><Text style={styles.sectionTitle}>Available routes</Text><Text style={styles.muted}>Updated {updated}</Text></View><Pressable onPress={()=>void findRoute(true)}><Text style={styles.refresh}>{refreshing?"Updating…":"↻ Refresh"}</Text></Pressable></View>
+        <View style={styles.navigationControls}>{!navigating?<Pressable style={styles.startNavButton} onPress={()=>void startNavigation()}><Text style={styles.primaryText}>Start live navigation</Text></Pressable>:<Pressable style={styles.stopNavButton} onPress={stopNavigation}><Text style={styles.stopNavText}>Stop navigation</Text></Pressable>}{navigating&&<Text style={styles.liveStatus}>● GPS tracking active</Text>}{!!navigationMessage&&<Text style={[styles.navigationMessage,offRoute&&styles.warning]}>{navigationMessage}</Text>}{offRoute&&<Pressable style={styles.recalculateButton} onPress={recalculateFromCurrent}><Text style={styles.recalculateText}>Update origin from my location</Text></Pressable>}</View>
         <Pressable style={styles.toggleRow} onPress={()=>setAutoRefresh(v=>!v)}><View style={[styles.toggle,autoRefresh&&styles.toggleOn]}><View style={[styles.toggleKnob,autoRefresh&&styles.knobOn]}/></View><Text style={styles.toggleText}>Refresh routes every minute</Text></Pressable>
         {!!notice&&<Text style={styles.notice}>{notice}</Text>}
         {plan.routes.map((item,index)=><Pressable key={item.rank} onPress={()=>setSelected(index)} style={[styles.routeOption,index===selected&&styles.routeSelected]}>
@@ -108,7 +145,7 @@ export default function App() {
         </View>}
       </View>}
       <View style={styles.mapCard}><View style={styles.mapHeading}><Text style={styles.sectionTitle}>Route map</Text><Text style={styles.mapTag}>LAGOS, NIGERIA</Text></View><WebView key={mapHtml} originWhitelist={["*"]} source={{html:mapHtml}} javaScriptEnabled domStorageEnabled style={styles.map}/></View>
-      <View style={styles.disclaimer}><Text style={styles.disclaimerTitle}>Pilot service · estimates may be incomplete</Text><Text style={styles.disclaimerText}>Routes depend on the configured road graph. Missing measured speeds may use configured reference speeds. Incident reports are warnings, not verified conditions. This is not turn-by-turn navigation or a guaranteed live ETA.</Text></View>
+      <View style={styles.disclaimer}><Text style={styles.disclaimerTitle}>Pilot service · estimates may be incomplete</Text><Text style={styles.disclaimerText}>Routes depend on the configured road graph. Missing measured speeds may use configured reference speeds. Incident reports are warnings, not verified conditions. GPS tracking is foreground-only. Off-route checks compare your position with segment reference points, not surveyed road geometry, and are approximate. This version does not provide turn-by-turn instructions or a guaranteed live ETA.</Text></View>
     </ScrollView>
     <View style={styles.bottom}><Text style={styles.bottomText}>URBANFLOW · SMARTER MOVEMENT FOR LAGOS</Text></View>
   </KeyboardAvoidingView></SafeAreaView>;
@@ -122,6 +159,6 @@ const styles=StyleSheet.create({
  locationButton:{flexDirection:"row",alignItems:"center",gap:7,paddingVertical:13},locationIcon:{fontSize:17,color:"#128568"},locationText:{fontSize:10,fontWeight:"700",color:"#128568"},primaryButton:{height:47,borderRadius:8,backgroundColor:"#128568",alignItems:"center",justifyContent:"center",marginTop:15},primaryText:{fontSize:12,color:"#fff",fontWeight:"800"},disabled:{opacity:.6},privacy:{fontSize:8,lineHeight:14,color:"#9aa5ad",marginTop:10},
  error:{backgroundColor:"#fff0ed",borderColor:"#f1d7d1",borderWidth:1,padding:12,borderRadius:8,marginBottom:12},errorText:{fontSize:10,color:"#a34e40"},
  resultsHeader:{flexDirection:"row",justifyContent:"space-between",alignItems:"center"},sectionTitle:{fontSize:13,fontWeight:"800",color:"#253a4b"},muted:{fontSize:9,color:"#8c99a4",marginTop:4},refresh:{fontSize:10,color:"#128568",fontWeight:"800"},toggleRow:{flexDirection:"row",alignItems:"center",gap:8,marginTop:15,marginBottom:10},toggle:{width:31,height:18,borderRadius:9,backgroundColor:"#d5dcdf",padding:2,justifyContent:"center"},toggleOn:{backgroundColor:"#128568"},toggleKnob:{width:14,height:14,borderRadius:7,backgroundColor:"#fff"},knobOn:{alignSelf:"flex-end"},toggleText:{fontSize:9,color:"#70808d"},notice:{fontSize:9,color:"#39765e",backgroundColor:"#eff8f3",padding:9,borderRadius:7,marginBottom:10,lineHeight:14},
- routeOption:{borderWidth:1,borderColor:"#e6ecee",borderRadius:9,padding:12,marginBottom:8},routeSelected:{borderColor:"#128568",backgroundColor:"#f2faf6"},routeTop:{flexDirection:"row",justifyContent:"space-between",alignItems:"center"},routeName:{fontSize:9,fontWeight:"800",color:"#435969",letterSpacing:.5},eta:{fontSize:17,fontWeight:"900",color:"#183548"},routeMeta:{fontSize:9,color:"#6f808d",marginTop:6},routeQuality:{fontSize:8,color:"#91a0aa",marginTop:5},conditions:{borderTopWidth:1,borderTopColor:"#edf0f1",paddingTop:14,marginTop:8},warning:{fontSize:9,color:"#a45e2c",lineHeight:15,marginTop:8},good:{fontSize:9,color:"#668775",marginTop:8},segment:{borderTopWidth:1,borderTopColor:"#f0f2f3",paddingTop:8,marginTop:8},segmentName:{fontSize:9,color:"#405568"},segmentMeta:{fontSize:8,color:"#8b98a2",marginTop:3},
+ navigationControls:{borderTopWidth:1,borderTopColor:"#edf0f1",paddingTop:12,marginTop:8},startNavButton:{height:43,borderRadius:8,backgroundColor:"#183e58",alignItems:"center",justifyContent:"center"},stopNavButton:{height:40,borderRadius:8,backgroundColor:"#fff0ed",alignItems:"center",justifyContent:"center",borderWidth:1,borderColor:"#f0d7d1"},stopNavText:{fontSize:11,color:"#a34e40",fontWeight:"800"},liveStatus:{fontSize:9,color:"#128568",fontWeight:"700",marginTop:9},navigationMessage:{fontSize:9,lineHeight:15,color:"#647786",marginTop:8},recalculateButton:{padding:10,backgroundColor:"#eef6fb",borderRadius:7,marginTop:8,alignItems:"center"},recalculateText:{fontSize:10,color:"#2368a0",fontWeight:"800"},routeOption:{borderWidth:1,borderColor:"#e6ecee",borderRadius:9,padding:12,marginBottom:8},routeSelected:{borderColor:"#128568",backgroundColor:"#f2faf6"},routeTop:{flexDirection:"row",justifyContent:"space-between",alignItems:"center"},routeName:{fontSize:9,fontWeight:"800",color:"#435969",letterSpacing:.5},eta:{fontSize:17,fontWeight:"900",color:"#183548"},routeMeta:{fontSize:9,color:"#6f808d",marginTop:6},routeQuality:{fontSize:8,color:"#91a0aa",marginTop:5},conditions:{borderTopWidth:1,borderTopColor:"#edf0f1",paddingTop:14,marginTop:8},warning:{fontSize:9,color:"#a45e2c",lineHeight:15,marginTop:8},good:{fontSize:9,color:"#668775",marginTop:8},segment:{borderTopWidth:1,borderTopColor:"#f0f2f3",paddingTop:8,marginTop:8},segmentName:{fontSize:9,color:"#405568"},segmentMeta:{fontSize:8,color:"#8b98a2",marginTop:3},
  mapCard:{backgroundColor:"#fff",borderRadius:14,borderWidth:1,borderColor:"#e7edef",overflow:"hidden",marginBottom:14},mapHeading:{paddingHorizontal:15,paddingVertical:13,flexDirection:"row",justifyContent:"space-between",alignItems:"center"},mapTag:{fontSize:8,color:"#8b99a4",letterSpacing:1,fontWeight:"800"},map:{height:310,backgroundColor:"#eaf0ee"},disclaimer:{padding:14,backgroundColor:"#fbfaf5",borderWidth:1,borderColor:"#eee8d9",borderRadius:9,marginBottom:14},disclaimerTitle:{fontSize:10,fontWeight:"800",color:"#7c6a3f"},disclaimerText:{fontSize:9,lineHeight:15,color:"#887e68",marginTop:5},bottom:{padding:10,alignItems:"center",borderTopWidth:1,borderTopColor:"#e8edef",backgroundColor:"#fff"},bottomText:{fontSize:8,letterSpacing:1,color:"#9aa5ad",fontWeight:"700"}
 });
