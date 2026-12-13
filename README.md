@@ -408,3 +408,39 @@ This workflow does not create road segments, connections or inferred geometry. I
 The Command road-network workspace also includes an interactive map editor for administrators and operators. Select an active road segment and load its currently stored centerline (if any). Click the map to append vertices, drag a vertex to reposition it, remove individual vertices from their popups, undo the last added vertex, reverse the entire line direction, or clear the draft. The map zooms to the loaded geometry. Saving requires at least two distinct vertices and an explicit confirmation; it uses the audited single-segment `PUT /api/v1/segments/{segment_id}/geometry` endpoint. A segment with no existing centerline can be drawn from scratch.
 
 The editor offers optional snapping to other operator-supplied centerlines, with an explicit 5, 10, 15, 20 or 30 metre tolerance. It never snaps to basemap artwork or to the line currently being edited. Nearby directed-junction suggestions compare the selected line end with another line start within 40 metres; each suggestion requires the operator to enter a validated connection distance and explicitly confirm creation through the existing audited road-connection API. Suggestions are not proof of a legal or traversable junction, do not infer intersections from line crossings, and do not create reverse-direction edges. Operators must verify road alignment, direction and permitted movement against authoritative mapping and field checks. After editing, run topology validation. The GeoJSON import/export workflow remains available for bulk editing in GIS tools.
+
+
+## Operational readiness: health checks and database recovery
+
+The Compose stack includes container health checks for PostgreSQL, the API and the dashboard. The API health endpoint checks database connectivity; it is a readiness check, not a complete end-to-end monitoring system. The PostgreSQL port is bound to `127.0.0.1` on the host so it is not exposed directly to the LAN by default. Do not publish it publicly.
+
+### Create a database backup
+
+Run from the repository root on the host that runs Docker Compose:
+
+```bash
+chmod +x scripts/backup-db.sh scripts/restore-db.sh
+./scripts/backup-db.sh
+```
+
+The script writes a timestamped PostgreSQL custom-format dump under `backups/` (or `BACKUP_DIR=/secure/path ./scripts/backup-db.sh`) and creates a SHA-256 checksum file. Backups are not automatically uploaded off-host. Copy them to access-controlled, encrypted off-site storage and protect them as sensitive operational data. Back up the `CAMERA_STREAM_ENCRYPTION_KEY` separately in a secure secret manager: database backups alone cannot decrypt saved camera stream URLs if that key is lost.
+
+### Restore a database backup
+
+```bash
+./scripts/restore-db.sh backups/urbanflow-YYYYMMDDTHHMMSSZ.dump
+```
+
+Restore is destructive: it replaces objects/data in the configured UrbanFlow database. The script asks for an explicit confirmation, stops the API, vision worker and dashboard to prevent concurrent writes, restores the dump, and restarts those services. Verify the backup checksum before restoring. Test restores in a separate environment before relying on this process for disaster recovery.
+
+### Before exposing a pilot deployment to the internet
+
+- Set `ENVIRONMENT=production` and use unique, high-entropy database, ingestion and JWT secrets.
+- Keep `CAMERA_STREAM_ENCRYPTION_KEY` backed up securely and restrict who can access it.
+- Put the API and dashboard behind a maintained HTTPS reverse proxy; do not expose the development Vite server directly to the public internet.
+- Restrict inbound network access to only the required HTTPS entry point and trusted device networks. PostgreSQL is host-loopback only in the supplied Compose file.
+- Configure off-host encrypted backups and a tested recovery schedule; the included scripts are manual tools, not a scheduled backup service.
+- Review access roles, device credentials, camera network isolation, retention requirements and the Nigeria Data Protection Act 2023 obligations with the pilot data controller.
+- Confirm camera models, road centerlines, speed calibration and traffic-control restrictions against authoritative field data before using route estimates operationally.
+
+These controls improve local deployment and recovery, but do not by themselves constitute a production security certification, high-availability design, or a managed monitoring/backup service.
