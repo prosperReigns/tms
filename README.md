@@ -298,3 +298,34 @@ The commuter route planner is available at `/navigate` in the web frontend. The 
 The commuter experience at `/navigate` supports place-name suggestions around Lagos through the Photon geocoding service (OpenStreetMap data). Search phrases are sent to Photon to resolve locations; coordinates can also be entered directly. The commuter's device location is requested only after tapping **Use my current location**.
 
 After a route is calculated, periodic route refresh is enabled by default and checks the same origin/destination every 60 seconds while the page remains open. The interface reports when the recommended path or estimated time changes and preserves the previously selected path when it remains available. Users can turn periodic refresh off. This is periodic route re-planning, not turn-by-turn navigation, background tracking, or a push-based live traffic feed.
+
+
+## UrbanFlow Navigate mobile app (Expo)
+
+The native commuter app lives in `mobile/` and targets Android and iOS using Expo SDK 54.
+
+### Run on a phone with Expo Go
+
+1. Install Node.js LTS and the Expo Go app on your Android or iOS device.
+2. From the repository root, enter the mobile project and install dependencies:
+   ```bash
+   cd mobile
+   npm install
+   ```
+3. Copy `.env.example` to `.env` and set `EXPO_PUBLIC_API_URL` to the backend's reachable LAN or HTTPS address. For a phone on the same Wi-Fi as your development computer, use that computer's LAN IP (for example `http://192.168.1.10:8000`), not `localhost`. The phone must be able to reach port 8000.
+4. Start Expo:
+   ```bash
+   npx expo start
+   ```
+5. Scan the QR code with Expo Go.
+
+The app includes Lagos place search, foreground location permission requested only when the commuter taps the location action, route alternatives, incident warnings, an OpenStreetMap route map, and optional 60-second route refresh. It calls the read-only `GET /api/v1/routes/plan` endpoint.
+
+### Mobile configuration and limitations
+
+- `EXPO_PUBLIC_API_URL` is embedded in the client bundle; it is an endpoint URL, never a secret.
+- The location permission is foreground-only. The app does not request background tracking or store location history.
+- Photon place search sends the entered search text to the Photon service. OpenStreetMap map tiles and Leaflet assets require internet access.
+- The backend must have a configured directed road graph and calibrated or measured speed data for routes to be available.
+- The app is a route-planning pilot, not turn-by-turn navigation or a guaranteed live ETA. Periodic refresh is not a push-based traffic feed.
+- Android/iOS store builds, signing credentials, and production API hosting still need to be configured before public distribution.
