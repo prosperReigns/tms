@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNo
 import { MapContainer, TileLayer, CircleMarker, Popup, Polyline, useMap } from "react-leaflet";
 import { ArrowLeft, LocateFixed, Navigation, RefreshCw, Route as RouteIcon, AlertTriangle, MapPin, ShieldCheck, Search, Clock3, CheckCircle2, Radio } from "lucide-react";
 
-const API = import.meta.env.VITE_API_URL || "http://localhost:8000";
+const API = import.meta.env.VITE_API_URL ?? "http://localhost:8000";
 const GEOCODER = "https://photon.komoot.io/api/";
 type Coordinate = { latitude: number; longitude: number };
 type Place = { label: string; coordinate: Coordinate; detail: string };
