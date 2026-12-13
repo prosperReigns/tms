@@ -31,12 +31,14 @@ for key in ["POSTGRES_PASSWORD", "INGESTION_KEY", "JWT_SECRET"]:
     value = values[key]
     if "REPLACE_" in value or len(value) < 32:
         raise SystemExit(f"{key} must be replaced with at least 32 characters")
+if len({values["POSTGRES_PASSWORD"], values["INGESTION_KEY"], values["JWT_SECRET"]}) != 3:
+    raise SystemExit("POSTGRES_PASSWORD, INGESTION_KEY and JWT_SECRET must all be different")
 if not re.fullmatch(r"[A-Za-z0-9_-]+", values["POSTGRES_PASSWORD"]):
     raise SystemExit("POSTGRES_PASSWORD must be URL-safe (use openssl rand -hex 32)")
 if values.get("DOMAIN", "").lower() in {"localhost", "example.com", "urbanflow.example.com"} or "." not in values["DOMAIN"]:
     raise SystemExit("DOMAIN must be the real public DNS name pointing to this server")
 if values["ACME_EMAIL"].lower().endswith("@example.com"):
-    raise SystemExit("DOMAIN must be the real public DNS name pointing to this server")
+    raise SystemExit("ACME_EMAIL must be a real administrative email address")
 try:
     encoded = values["CAMERA_STREAM_ENCRYPTION_KEY"].encode()
     key = base64.b64decode(encoded, altchars=b"-_", validate=True)
