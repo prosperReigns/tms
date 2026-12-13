@@ -57,7 +57,7 @@ export default function App() {
   const [busy,setBusy]=useState(false); const [refreshing,setRefreshing]=useState(false); const [error,setError]=useState("");
   const [notice,setNotice]=useState(""); const [autoRefresh,setAutoRefresh]=useState(true); const [updated,setUpdated]=useState("");
   const [currentPosition,setCurrentPosition]=useState<Point|null>(null); const [navigating,setNavigating]=useState(false); const [offRoute,setOffRoute]=useState(false); const [navigationMessage,setNavigationMessage]=useState("");
-  const [locationWatch,setLocationWatch]=useState<Location.LocationSubscription|null>(null); const offRouteSamples=React.useRef(0); const mapRef=React.useRef<WebView>(null); const announcedOffRoute=React.useRef(false);
+  const locationWatch=React.useRef<Location.LocationSubscription|null>(null); const offRouteSamples=React.useRef(0); const mapRef=React.useRef<WebView>(null); const announcedOffRoute=React.useRef(false);
   const route=plan?.routes[selected]??null;
   const mapHtml=useMemo(()=>MAP_HTML(route,origin,destination),[route,origin,destination]);
   useEffect(()=>{if(currentPosition){mapRef.current?.injectJavaScript("window.updateCurrentLocation && window.updateCurrentLocation("+currentPosition.latitude+","+currentPosition.longitude+");true;");}},[currentPosition]);
@@ -95,26 +95,26 @@ export default function App() {
       best=Math.min(best,Math.hypot(px-(ax+t*dx),py-(ay+t*dy)));}
     return best;
   };
-  const stopNavigation=()=>{locationWatch?.remove();setLocationWatch(null);setNavigating(false);setOffRoute(false);announcedOffRoute.current=false;offRouteSamples.current=0;setNavigationMessage("Location tracking stopped.");Speech.stop();};
+  const stopNavigation=()=>{locationWatch.current?.remove();locationWatch.current=null;setNavigating(false);setOffRoute(false);announcedOffRoute.current=false;offRouteSamples.current=0;setNavigationMessage("Location tracking stopped.");Speech.stop();};
   const startNavigation=async()=>{
     if(!route||!destination){setError("Calculate a route and set a destination before starting navigation.");return;}
     setError("");try{const permission=await Location.requestForegroundPermissionsAsync();
       if(!permission.granted){setError("Location permission is required for live navigation. The planned route remains available.");return;}
       const initial=await Location.getCurrentPositionAsync({accuracy:Location.Accuracy.High});
       const point={latitude:initial.coords.latitude,longitude:initial.coords.longitude};setCurrentPosition(point);setOrigin(point);setOriginText(point.latitude.toFixed(6)+", "+point.longitude.toFixed(6));
-      locationWatch?.remove();
+      locationWatch.current?.remove();
       const subscription=await Location.watchPositionAsync({accuracy:Location.Accuracy.High,timeInterval:5000,distanceInterval:15},position=>{
         const next={latitude:position.coords.latitude,longitude:position.coords.longitude};setCurrentPosition(next);
         const distance=distanceToRouteKm(next,route);
         if(distance>0.25){offRouteSamples.current+=1;}else{offRouteSamples.current=0;if(announcedOffRoute.current){announcedOffRoute.current=false;setOffRoute(false);setNavigationMessage("Your GPS position is near the mapped route reference points again.");}}
         if(offRouteSamples.current>=3&&!announcedOffRoute.current){announcedOffRoute.current=true;setOffRoute(true);setNavigationMessage("GPS is more than 250 metres from the mapped route reference points. Check your position and consider recalculating.");Speech.speak("You may be away from the planned route. Please check your route.");}
       });
-      setLocationWatch(subscription);setNavigating(true);setNavigationMessage("GPS tracking is active. Follow the mapped route and road signs.");
+      locationWatch.current=subscription;setNavigating(true);setNavigationMessage("GPS tracking is active. Follow the mapped route and road signs.");
       Speech.speak("Navigation tracking started. Follow the mapped route and road signs.");
     }catch(e){setError(e instanceof Error?e.message:"Unable to start location tracking.");}
   };
   const recalculateFromCurrent=()=>{if(!currentPosition){setError("Waiting for a GPS position.");return;}setOrigin(currentPosition);setOriginText(currentPosition.latitude.toFixed(6)+", "+currentPosition.longitude.toFixed(6));setOffRoute(false);announcedOffRoute.current=false;offRouteSamples.current=0;setNotice("Origin updated. Tap Find routes to recalculate from your current location.");};
-  useEffect(()=>()=>{locationWatch?.remove();Speech.stop();},[locationWatch]);
+  useEffect(()=>()=>{locationWatch.current?.remove();Speech.stop();},[]);
   const useMyLocation=async()=>{setError("");try{const permission=await Location.requestForegroundPermissionsAsync();if(!permission.granted){setError("Location permission was not granted. You can search for your starting point instead.");return;}
     const pos=await Location.getCurrentPositionAsync({accuracy:Location.Accuracy.Balanced});const point={latitude:pos.coords.latitude,longitude:pos.coords.longitude};setOrigin(point);setOriginText(`${point.latitude.toFixed(6)}, ${point.longitude.toFixed(6)}`);
   }catch{setError("Unable to get your location. Check device location settings or search for a place.");}};
@@ -144,7 +144,7 @@ export default function App() {
           {route.segments.map(s=><View style={styles.segment} key={s.segment_id}><Text style={styles.segmentName}>{s.name}{s.area?` · ${s.area}`:""}</Text><Text style={styles.segmentMeta}>{s.speed_kph} km/h · {s.speed_source==="measured"?"measured":"calibrated estimate"}</Text></View>)}
         </View>}
       </View>}
-      <View style={styles.mapCard}><View style={styles.mapHeading}><Text style={styles.sectionTitle}>Route map</Text><Text style={styles.mapTag}>LAGOS, NIGERIA</Text></View><WebView ref={mapRef} key={mapHtml} originWhitelist={["*"]} source={{html:mapHtml}} javaScriptEnabled domStorageEnabled style={styles.map}/></View>
+      <View style={styles.mapCard}><View style={styles.mapHeading}><Text style={styles.sectionTitle}>Route map</Text><Text style={styles.mapTag}>LAGOS, NIGERIA</Text></View><WebView ref={mapRef} key={mapHtml} originWhitelist={["*"]} source={{html:mapHtml}} onLoad={()=>{if(currentPosition)mapRef.current?.injectJavaScript("window.updateCurrentLocation && window.updateCurrentLocation("+currentPosition.latitude+","+currentPosition.longitude+");true;");}} javaScriptEnabled domStorageEnabled style={styles.map}/></View>
       <View style={styles.disclaimer}><Text style={styles.disclaimerTitle}>Pilot service · estimates may be incomplete</Text><Text style={styles.disclaimerText}>Routes depend on the configured road graph. Missing measured speeds may use configured reference speeds. Incident reports are warnings, not verified conditions. GPS tracking is foreground-only. Off-route checks compare your position with segment reference points, not surveyed road geometry, and are approximate. This version does not provide turn-by-turn instructions or a guaranteed live ETA.</Text></View>
     </ScrollView>
     <View style={styles.bottom}><Text style={styles.bottomText}>URBANFLOW · SMARTER MOVEMENT FOR LAGOS</Text></View>
