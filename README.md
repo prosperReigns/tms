@@ -72,6 +72,9 @@ Roles: **admin** manages users, segments, incidents and audit records; **operato
 ## API quick start
 
 Road-network endpoints:
+- `POST /api/v1/turn-restrictions` — admin/operator; create a movement rule between two active directed connections sharing a junction.
+- `GET /api/v1/turn-restrictions` — authenticated staff; list active rules (or include archived rules with `include_inactive=true`).
+- `DELETE /api/v1/turn-restrictions/{restriction_id}` — admin/operator; archive a rule. Archiving a road connection also archives dependent rules.
 - `POST /api/v1/segments` — admin/operator
 - `PATCH /api/v1/segments/{segment_id}` — admin/operator
 - `DELETE /api/v1/segments/{segment_id}` — admin only; archives, never hard-deletes
@@ -222,6 +225,19 @@ This is a baseline trend indicator, not a machine-learning model, guaranteed pre
 
 Trusted GPS devices or other validated traffic sensors can submit `average_speed_kph` through `POST /api/v1/device-ingest/observations` using their individual device credentials. The existing camera vision worker intentionally submits `average_speed_kph=null` because a single video frame and vehicle count do not establish road speed. No synthetic speed data is generated.
 
+
+## Junction movement restrictions
+
+UrbanFlow supports operator-managed turn rules between two directed road connections. The incoming connection must end at the same road segment where the outgoing connection begins. Rules are audited and enforced by the route planner's edge-state shortest-path search.
+
+- **Prohibited movement** blocks only the selected incoming-to-outgoing movement.
+- **Only permitted movement** allows the selected movement and blocks other outgoing movements from that incoming connection. Multiple active `only` rules for the same incoming connection form the permitted set.
+- Rules require an operator-supplied description / authority reference. The system does not infer legal restrictions from road geometry, traffic signs, map data or observed driver behaviour.
+- Creating a rule requires two active connections meeting at a common segment. Duplicate active movement rules are rejected.
+- Archiving a road connection also archives turn rules that reference it. Rules can be individually archived without deleting the audit history.
+- The public `GET /api/v1/routes/plan` endpoint applies active rules during path search, not merely after a route is selected. If restrictions leave no valid route, the planner reports no connected route rather than returning a prohibited movement.
+
+The first version supports persistent movement restrictions only. Time-of-day schedules, vehicle-class exemptions, temporary works, conditional permissions and jurisdiction-specific sign inventories are not yet implemented. Do not enter unverified restrictions: incorrect rules can make valid routes unavailable or direct a route around an incorrectly modelled movement. Validate every rule against current road signs, traffic orders and field evidence.
 
 ## Route intelligence and road graph
 
