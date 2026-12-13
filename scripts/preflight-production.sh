@@ -33,12 +33,15 @@ for key in ["POSTGRES_PASSWORD", "INGESTION_KEY", "JWT_SECRET"]:
         raise SystemExit(f"{key} must be replaced with at least 32 characters")
 if not re.fullmatch(r"[A-Za-z0-9_-]+", values["POSTGRES_PASSWORD"]):
     raise SystemExit("POSTGRES_PASSWORD must be URL-safe (use openssl rand -hex 32)")
-if values.get("DOMAIN", "").lower() in {"localhost", "example.com", "urbanflow.example.com"}:
+if values.get("DOMAIN", "").lower() in {"localhost", "example.com", "urbanflow.example.com"} or "." not in values["DOMAIN"]:
+    raise SystemExit("DOMAIN must be the real public DNS name pointing to this server")
+if values["ACME_EMAIL"].lower().endswith("@example.com"):
     raise SystemExit("DOMAIN must be the real public DNS name pointing to this server")
 try:
-    key = base64.urlsafe_b64decode(values["CAMERA_STREAM_ENCRYPTION_KEY"].encode())
-    if len(key) != 32:
-        raise ValueError("wrong key length")
+    encoded = values["CAMERA_STREAM_ENCRYPTION_KEY"].encode()
+    key = base64.b64decode(encoded, altchars=b"-_", validate=True)
+    if len(key) != 32 or base64.urlsafe_b64encode(key) != encoded:
+        raise ValueError("wrong key length or encoding")
 except Exception as exc:
     raise SystemExit("CAMERA_STREAM_ENCRYPTION_KEY is not a valid Fernet key") from exc
 print("Environment file checks passed.")
