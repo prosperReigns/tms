@@ -10,13 +10,13 @@ const GEOCODER = "https://photon.komoot.io/api/";
 const ROUTE_CACHE_KEY = "urbanflow.navigate.last-route.v1";
 type Point = { latitude: number; longitude: number };
 type Place = { label: string; detail: string; point: Point };
-type Segment = { segment_id: string; name: string; area: string | null; latitude: number; longitude: number; speed_source: string; speed_kph: number; incidents: { title: string; type: string; severity: string; status: string }[] };
+type Segment = { segment_id: string; name: string; area: string | null; latitude: number; longitude: number; geometry: [number, number][] | null; geometry_source: string; speed_source: string; speed_kph: number; incidents: { title: string; type: string; severity: string; status: string }[] };
 type Route = { rank: number; estimated_minutes: number; distance_km: number; segment_count: number; measured_speed_segments: number; fallback_speed_segments: number; data_quality: string; segments: Segment[]; warnings: string[] };
 type Plan = { generated_at: string; routes: Route[]; limitations: string[] };
 type CachedTrip = { plan: Plan; origin: Point; destination: Point; savedAt: string };
 
 const MAP_HTML = (route: Route | null, origin: Point | null, destination: Point | null) => {
-  const points = route?.segments.map(s => [s.latitude, s.longitude]) ?? [];
+  const points = route?.segments.flatMap(s => s.geometry?.length ? s.geometry : [[s.latitude, s.longitude]]) ?? [];
   const start = origin ? [origin.latitude, origin.longitude] : [6.5244,3.3792];
   const end = destination ? [destination.latitude,destination.longitude] : null;
   const routeJson = JSON.stringify(points);
@@ -93,7 +93,7 @@ export default function App() {
   },[originText,destinationText,origin,destination,plan,selected]);
   useEffect(()=>{if(!autoRefresh||!plan)return;const timer=setInterval(()=>void findRoute(true),60000);return()=>clearInterval(timer);},[autoRefresh,plan,findRoute]);
   const distanceToRouteKm=(point:Point, selectedRoute:Route):number=>{
-    const pts=selectedRoute.segments.map(x=>({latitude:x.latitude,longitude:x.longitude}));
+    const pts=selectedRoute.segments.flatMap(x=>x.geometry?.length?x.geometry.map(([latitude,longitude])=>({latitude,longitude})): [{latitude:x.latitude,longitude:x.longitude}]);
     if(pts.length===0)return Number.POSITIVE_INFINITY;
     const lat0=point.latitude*Math.PI/180;const sx=111.32*Math.cos(lat0);const sy=110.574;
     const px=point.longitude*sx,py=point.latitude*sy;let best=Number.POSITIVE_INFINITY;
@@ -155,7 +155,7 @@ export default function App() {
         </View>}
       </View>}
       <View style={styles.mapCard}><View style={styles.mapHeading}><Text style={styles.sectionTitle}>Route map</Text><Text style={styles.mapTag}>LAGOS, NIGERIA</Text></View><WebView ref={mapRef} key={mapHtml} originWhitelist={["*"]} source={{html:mapHtml}} onLoad={()=>{if(currentPosition)mapRef.current?.injectJavaScript("window.updateCurrentLocation && window.updateCurrentLocation("+currentPosition.latitude+","+currentPosition.longitude+");true;");}} javaScriptEnabled domStorageEnabled style={styles.map}/></View>
-      <View style={styles.disclaimer}><Text style={styles.disclaimerTitle}>Pilot service · estimates may be incomplete</Text><Text style={styles.disclaimerText}>Routes depend on the configured road graph. Missing measured speeds may use configured reference speeds. Incident reports are warnings, not verified conditions. GPS tracking is foreground-only. Off-route checks compare your position with segment reference points, not surveyed road geometry, and are approximate. This version does not provide turn-by-turn instructions or a guaranteed live ETA.</Text></View>
+      <View style={styles.disclaimer}><Text style={styles.disclaimerTitle}>Pilot service · estimates may be incomplete</Text><Text style={styles.disclaimerText}>Routes depend on the configured road graph. Missing measured speeds may use configured reference speeds. Incident reports are warnings, not verified conditions. GPS tracking is foreground-only. Off-route checks use operator-supplied road centerlines where available; sections without geometry fall back to representative points and remain approximate. This version does not yet provide turn-by-turn instructions or a guaranteed live ETA.</Text></View>
     </ScrollView>
     <View style={styles.bottom}><Text style={styles.bottomText}>URBANFLOW · SMARTER MOVEMENT FOR LAGOS</Text></View>
   </KeyboardAvoidingView></SafeAreaView>;
