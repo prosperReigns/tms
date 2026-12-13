@@ -385,3 +385,10 @@ The API is restricted to administrators and operators:
 - `PUT /api/v1/segments/geometry/bulk` — atomically import 1–200 existing active segment geometries. Each item contains `segment_id` and `coordinates`; each LineString has 2–5,000 vertices.
 
 This workflow does not create road segments, connections or inferred geometry. It does not automatically reverse lines, snap endpoints, repair intersections or certify source accuracy. Import only authoritative or field-verified road centerlines; the preview is a visual review aid, not proof of positional accuracy. Existing geometry for each selected segment is overwritten only after explicit confirmation.
+
+
+### Interactive road centerline editor
+
+The Command road-network workspace also includes an interactive map editor for administrators and operators. Select an active road segment and load its currently stored centerline (if any). Click the map to append vertices, drag a vertex to reposition it, remove individual vertices from their popups, undo the last added vertex, reverse the entire line direction, or clear the draft. The map zooms to the loaded geometry. Saving requires at least two distinct vertices and an explicit confirmation; it uses the audited single-segment `PUT /api/v1/segments/{segment_id}/geometry` endpoint. A segment with no existing centerline can be drawn from scratch.
+
+The editor does not snap vertices to roads, auto-connect intersections, apply turn restrictions or infer geometry. Operators must verify road alignment and direction using authoritative mapping and field checks. After saving, run topology validation. The GeoJSON import/export workflow remains available for bulk editing in GIS tools.
