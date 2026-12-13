@@ -444,3 +444,51 @@ Restore is destructive: it replaces objects/data in the configured UrbanFlow dat
 - Confirm camera models, road centerlines, speed calibration and traffic-control restrictions against authoritative field data before using route estimates operationally.
 
 These controls improve local deployment and recovery, but do not by themselves constitute a production security certification, high-availability design, or a managed monitoring/backup service.
+
+
+## Production deployment (single-server pilot)
+
+A separate production Compose stack is provided; the original `docker-compose.yml` remains the local development stack. Production serves the built React app from Nginx, proxies API requests on the same origin, and uses Caddy for automatic HTTPS. PostgreSQL and FastAPI have no published host ports in this deployment.
+
+1. Point a real DNS name (for example, `traffic.your-organisation.ng`) to the server's public IP. Allow inbound TCP 80/443 and, if desired, UDP 443. Keep SSH restricted to administrators.
+2. Install Docker Engine and the Docker Compose plugin, clone this repository, and copy `.env.production.example` to `.env.production`.
+3. Generate separate URL-safe secrets:
+   ```bash
+   openssl rand -hex 32  # POSTGRES_PASSWORD
+   openssl rand -hex 32  # INGESTION_KEY
+   openssl rand -hex 32  # JWT_SECRET
+   python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"  # camera key
+   ```
+   Set the real `DOMAIN`, `ACME_EMAIL` and generated values in `.env.production`. Keep this file out of source control.
+4. Run the preflight checks and start production:
+   ```bash
+   chmod +x scripts/preflight-production.sh
+   ./scripts/preflight-production.sh .env.production
+   docker compose --env-file .env.production -f docker-compose.prod.yml up -d --build
+   docker compose --env-file .env.production -f docker-compose.prod.yml ps
+   ```
+5. Wait for Caddy to obtain a certificate, then open `https://YOUR_DOMAIN`. Check `https://YOUR_DOMAIN/health`. The API is available under the same HTTPS origin at `/api/v1`; the development Vite server and database are not public.
+6. Create the first administrator using the production Compose file:
+   ```bash
+   docker compose --env-file .env.production -f docker-compose.prod.yml exec api sh -c 'BOOTSTRAP_ADMIN_EMAIL=admin@your-organisation.example BOOTSTRAP_ADMIN_NAME="UrbanFlow Administrator" BOOTSTRAP_ADMIN_PASSWORD="REPLACE_WITH_A_UNIQUE_PASSWORD" python -m app.create_admin'
+   ```
+7. For the Expo app, set `EXPO_PUBLIC_API_URL=https://YOUR_DOMAIN` in the mobile environment and rebuild/restart the app as appropriate. Do not use localhost in a phone build.
+
+The production stack requires a real public DNS name and outbound certificate-authority access. Do not use placeholder credentials or expose Docker, PostgreSQL, Vite or the API port directly. Keep `.env.production`, Caddy state and database backups protected. The production Compose file is a single-host pilot deployment, not high availability.
+
+### Production backup and restore
+
+The backup/restore scripts accept `COMPOSE_FILE` and `ENV_FILE` so they target the correct stack:
+
+```bash
+COMPOSE_FILE=docker-compose.prod.yml ENV_FILE=.env.production ./scripts/backup-db.sh
+COMPOSE_FILE=docker-compose.prod.yml ENV_FILE=.env.production ./scripts/restore-db.sh backups/urbanflow-YYYYMMDDTHHMMSSZ.dump
+```
+
+A restore replaces the configured database. Test it against a separate environment first. Store off-host encrypted backups and the camera encryption key separately.
+
+## First-corridor field validation
+
+Use [docs/pilot-field-validation.md](docs/pilot-field-validation.md) and the blank [templates/pilot_observation_log.csv](templates/pilot_observation_log.csv) before connecting a corridor. The protocol requires independently reviewed manual counts, per-direction and per-class comparisons, verified road topology, speed calibration, incident review and route legality checks. The CSV is a blank template, not real observations.
+
+Do not claim the corridor is live or validated until the relevant authority has approved it, real devices or approved probe feeds are connected, the field reference observations have been collected, and the pre-agreed acceptance gates have passed. No Lagos corridor, agency permission, live feed or measured traffic dataset is included by this commit.
