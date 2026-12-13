@@ -10,7 +10,20 @@ def haversine_km(lat1, lon1, lat2, lon2):
     return 2 * radius * asin(sqrt(value))
 
 
-def _shortest_path(origin, destination, edges, speed_inputs, closed_segments, banned_edges):
+def _shortest_path(origin, destination, edges, speed_inputs, closed_segments, banned_edges, turn_restrictions=None):
+    """Dijkstra over (segment, incoming connection) states so turn rules are enforceable."""
+    turn_restrictions = turn_restrictions or []
+    prohibited = {}
+    only_allowed = {}
+    for rule in turn_restrictions:
+        if not rule.get("is_active", True):
+            continue
+        incoming, outgoing = rule["incoming_connection_id"], rule["outgoing_connection_id"]
+        if rule["restriction_type"] == "prohibited":
+            prohibited.setdefault(incoming, set()).add(outgoing)
+        elif rule["restriction_type"] == "only":
+            only_allowed.setdefault(incoming, set()).add(outgoing)
+
     adjacency = {}
     for edge in edges:
         source, target, edge_id = edge["from"], edge["to"], edge["id"]
@@ -23,37 +36,47 @@ def _shortest_path(origin, destination, edges, speed_inputs, closed_segments, ba
             continue
         minutes = edge["distance_km"] / speed * 60
         adjacency.setdefault(source, []).append((target, edge_id, edge["distance_km"], minutes))
-    queue = [(0.0, origin, [origin], [])]
-    best = {origin: 0.0}
+
+    # State includes the connection used to enter the current segment.
+    initial = (origin, None)
+    queue = [(0.0, origin, None, [origin], [])]
+    best = {initial: 0.0}
     while queue:
-        cost, node, path, used_edges = heappop(queue)
-        if cost != best.get(node):
+        cost, node, incoming_edge, path, used_edges = heappop(queue)
+        if cost != best.get((node, incoming_edge)):
             continue
         if node == destination:
             return {"cost": cost, "path": path, "edges": used_edges}
         for target, edge_id, distance, minutes in adjacency.get(node, []):
+            if incoming_edge is not None:
+                if edge_id in prohibited.get(incoming_edge, set()):
+                    continue
+                allowed = only_allowed.get(incoming_edge)
+                if allowed and edge_id not in allowed:
+                    continue
             next_cost = cost + minutes
-            if next_cost < best.get(target, float("inf")):
-                best[target] = next_cost
-                heappush(queue, (next_cost, target, path + [target],
+            next_state = (target, edge_id)
+            if next_cost < best.get(next_state, float("inf")):
+                best[next_state] = next_cost
+                heappush(queue, (next_cost, target, edge_id, path + [target],
                                  used_edges + [{"id": edge_id, "distance_km": distance, "minutes": minutes}]))
     return None
 
 
 def plan_route_options(origin, destination, edges, speed_inputs, closed_segments,
-                       incident_by_segment, alternatives=3):
+                       incident_by_segment, alternatives=3, turn_restrictions=None):
     if origin in closed_segments:
         return {"routes": [], "reason": "The snapped origin segment has an active reported road closure."}
     if destination in closed_segments:
         return {"routes": [], "reason": "The snapped destination segment has an active reported road closure."}
-    primary = _shortest_path(origin, destination, edges, speed_inputs, closed_segments, set())
+    primary = _shortest_path(origin, destination, edges, speed_inputs, closed_segments, set(), turn_restrictions)
     if primary is None:
         return {"routes": [], "reason": "No connected route can be calculated. Check road connections, closures and speed calibration."}
     candidates = [primary]
     if alternatives > 1:
         for edge in primary["edges"]:
             candidate = _shortest_path(origin, destination, edges, speed_inputs,
-                                       closed_segments, {edge["id"]})
+                                       closed_segments, {edge["id"]}, turn_restrictions)
             if candidate and all(candidate["path"] != item["path"] for item in candidates):
                 candidates.append(candidate)
     candidates.sort(key=lambda item: item["cost"])
