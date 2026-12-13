@@ -329,3 +329,10 @@ The app includes Lagos place search, foreground location permission requested on
 - The backend must have a configured directed road graph and calibrated or measured speed data for routes to be available.
 - The app is a route-planning pilot, not turn-by-turn navigation or a guaranteed live ETA. Periodic refresh is not a push-based traffic feed.
 - Android/iOS store builds, signing credentials, and production API hosting still need to be configured before public distribution.
+
+
+### Navigate: foreground GPS and route deviation guidance
+
+The Expo app can start a foreground-only GPS session after the commuter explicitly taps **Start live navigation** and grants location permission. The app updates the current-position marker, checks GPS fixes against the selected route's mapped segment reference points, and gives a spoken alert after repeated fixes more than 250 metres from those reference points. The commuter can update the route origin from the latest GPS position and request a new route. Tracking can be stopped at any time and is not configured for background operation.
+
+**Important limitation:** the current route API returns representative road-segment coordinates, not surveyed road centerlines or turn geometry. The deviation check is therefore approximate and can produce false alerts. It is not a lane-level or turn-by-turn navigation system. No continuous location history is uploaded or stored by this feature. Do not rely on it as the sole source of driving directions.
