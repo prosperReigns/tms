@@ -178,7 +178,7 @@ function App() {
     if (!geometryEditorSegmentId) { setWorkspaceError("Select an active road segment first."); return; }
     setGeometryEditorBusy(true); setWorkspaceError(""); setNotice("");
     try {
-      const collection = await request<{ features: { geometry: { type: string; coordinates: [number, number][] }; properties: { segment_id?: string; id?: string } }[] }>("/api/v1/segments/geometry/geojson", token);
+      const collection = await request<{ features: { geometry: { type: string; coordinates: [number, number][] }; properties: { segment_id?: string; id?: string; name?: string } }[] }>("/api/v1/segments/geometry/geojson", token);
       const found = collection.features.find((feature) => (feature.properties.segment_id || feature.properties.id) === geometryEditorSegmentId);
       setGeometrySnapTargets(collection.features.filter((feature) => (feature.properties.segment_id || feature.properties.id) !== geometryEditorSegmentId && feature.geometry.type === "LineString").map((feature) => ({ segment_id: feature.properties.segment_id || feature.properties.id || "", name: feature.properties.name || "Road segment", coordinates: feature.geometry.coordinates })));
       if (found && found.geometry.type !== "LineString") throw new Error("The stored geometry is not a LineString and cannot be edited here.");
