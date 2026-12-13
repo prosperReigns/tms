@@ -107,6 +107,7 @@ class RoadSegment(Base):
     road_class: Mapped[str | None] = mapped_column(String(50), nullable=True)
     free_flow_speed_kph: Mapped[float | None] = mapped_column(Float, nullable=True)
     location: Mapped[object | None] = mapped_column(Geometry("POINT", srid=4326), nullable=True)
+    route_geometry: Mapped[object | None] = mapped_column(Geometry("LINESTRING", srid=4326), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
@@ -235,6 +236,20 @@ class SegmentUpdate(BaseModel):
     def coordinates_must_be_paired(self):
         if (self.latitude is None) != (self.longitude is None):
             raise ValueError("latitude and longitude must be supplied together")
+        return self
+
+
+class SegmentGeometryUpdate(BaseModel):
+    # Coordinates use GeoJSON order: [longitude, latitude].
+    coordinates: list[tuple[float, float]] = Field(min_length=2, max_length=5000)
+
+    @model_validator(mode="after")
+    def validate_linestring(self):
+        for longitude, latitude in self.coordinates:
+            if not (-180 <= longitude <= 180 and -90 <= latitude <= 90):
+                raise ValueError("Each coordinate must be [longitude, latitude] within WGS84 bounds")
+        if len(set(self.coordinates)) < 2:
+            raise ValueError("A road centerline must contain at least two distinct points")
         return self
 
 
@@ -600,6 +615,34 @@ def update_segment(segment_id: UUID, payload: SegmentUpdate, db=Depends(get_db),
     db.commit()
     db.refresh(segment)
     return segment
+
+
+@app.put("/api/v1/segments/{segment_id}/geometry")
+def update_segment_geometry(segment_id: UUID, payload: SegmentGeometryUpdate, db=Depends(get_db),
+                            actor: User = Depends(require_roles(UserRole.admin, UserRole.operator))):
+    """Set an operator-verified WGS84 road centerline; coordinates are [longitude, latitude]."""
+    segment = db.get(RoadSegment, segment_id)
+    if segment is None or not segment.is_active:
+        raise HTTPException(status_code=404, detail="Active road segment not found")
+    pairs = ", ".join(f"{longitude} {latitude}" for longitude, latitude in payload.coordinates)
+    segment.route_geometry = WKTElement(f"LINESTRING({pairs})", srid=4326)
+    audit(db, actor, "segment.geometry_updated", "road_segment", str(segment.id),
+          {"vertex_count": len(payload.coordinates), "coordinate_order": "longitude,latitude"})
+    db.commit()
+    return {"segment_id": str(segment.id), "geometry_status": "operator_supplied",
+            "vertex_count": len(payload.coordinates), "coordinate_order": "longitude,latitude"}
+
+
+@app.delete("/api/v1/segments/{segment_id}/geometry", status_code=204)
+def clear_segment_geometry(segment_id: UUID, db=Depends(get_db),
+                           actor: User = Depends(require_roles(UserRole.admin, UserRole.operator))):
+    segment = db.get(RoadSegment, segment_id)
+    if segment is None:
+        raise HTTPException(status_code=404, detail="Road segment not found")
+    segment.route_geometry = None
+    audit(db, actor, "segment.geometry_cleared", "road_segment", str(segment.id))
+    db.commit()
+    return None
 
 
 @app.delete("/api/v1/segments/{segment_id}", status_code=204)
@@ -1155,8 +1198,10 @@ def plan_routes(
         RoadSegment.id,
         func.ST_X(RoadSegment.location).label("longitude"),
         func.ST_Y(RoadSegment.location).label("latitude"),
+        func.ST_AsGeoJSON(RoadSegment.route_geometry).label("route_geometry"),
     ).where(RoadSegment.is_active.is_(True), RoadSegment.location.is_not(None))).all()
     coords = {str(row.id): (float(row.latitude), float(row.longitude)) for row in coordinates}
+    geometry_by_id = {str(row.id): (json.loads(row.route_geometry)["coordinates"] if row.route_geometry else None) for row in coordinates}
     segment_by_id = {str(segment.id): segment for segment in segments}
     origin_id = min(coords, key=lambda key: haversine_km(origin_latitude, origin_longitude, *coords[key]))
     destination_id = min(coords, key=lambda key: haversine_km(destination_latitude, destination_longitude, *coords[key]))
@@ -1214,6 +1259,8 @@ def plan_routes(
             "area": segment_by_id[item["segment_id"]].area,
             "latitude": coords[item["segment_id"]][0],
             "longitude": coords[item["segment_id"]][1],
+            "geometry": ([[float(lat), float(lon)] for lon, lat in geometry_by_id[item["segment_id"]]] if geometry_by_id[item["segment_id"]] else None),
+            "geometry_source": ("operator_supplied" if geometry_by_id[item["segment_id"]] else "representative_point"),
             "speed_source": item["speed_source"],
             "speed_kph": item["speed_kph"],
             "incidents": incident_by_segment.get(item["segment_id"], []),
@@ -1224,7 +1271,7 @@ def plan_routes(
         "destination": {"latitude": destination_latitude, "longitude": destination_longitude, "snapped_segment_id": destination_id, "snap_distance_km": round(destination_snap, 3)},
         "routes": result["routes"],
         "routing_method": "Dijkstra shortest travel-time path over explicitly configured directed road connections; up to three alternatives generated by edge exclusion.",
-        "limitations": ["Routes are only as complete as the operator-configured road graph.", "Missing measured speeds use a segment's configured free-flow reference; segments without either are excluded.", "Reported active road closures block affected segments; other incidents are shown as warnings and are not assigned invented delay penalties.", "This is a pilot route planner, not turn-by-turn navigation or a guaranteed live ETA."],
+        "limitations": ["Routes are only as complete as the operator-configured road graph.", "Road centerlines are returned only where an operator has supplied geometry; other sections use representative points and must not be treated as precise road paths.", "Missing measured speeds use a segment's configured free-flow reference; segments without either are excluded.", "Reported active road closures block affected segments; other incidents are shown as warnings and are not assigned invented delay penalties.", "This is a pilot route planner, not turn-by-turn navigation or a guaranteed live ETA."],
     }
 
 @app.get("/api/v1/traffic/summary")
