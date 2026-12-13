@@ -89,3 +89,5 @@ jobs:
         run: docker compose config --quiet
       - name: Validate production Compose configuration
         run: docker compose --env-file .env.production.example -f docker-compose.prod.yml config --quiet
+      - name: Ensure deployment preflight rejects placeholder secrets
+        run: if ./scripts/preflight-production.sh .env.production.example; then echo "Preflight accepted placeholder credentials" >&2; exit 1; else echo "Placeholder credentials correctly rejected"; fi
