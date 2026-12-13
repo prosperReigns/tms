@@ -77,3 +77,34 @@ def test_route_geometry_requires_two_distinct_vertices():
     from app.main import SegmentGeometryUpdate
     with pytest.raises(ValidationError):
         SegmentGeometryUpdate(coordinates=[(3.379, 6.524), (3.379, 6.524)])
+
+
+def test_classifies_left_and_right_turns_from_signed_bearings():
+    from app.route_intelligence import classify_turn
+    assert classify_turn(0, 90)["type"] == "right"
+    assert classify_turn(90, 0)["type"] == "left"
+    assert classify_turn(0, 5)["type"] == "straight"
+
+
+def test_maneuver_requires_connected_directional_centerlines():
+    from app.route_intelligence import build_route_maneuvers
+    geometries = {"a": [(3.0, 6.0), (3.001, 6.0)],
+                  "b": [(3.001, 6.0), (3.001, 6.001)],
+                  "c": [(3.01, 6.01), (3.011, 6.01)]}
+    distances = {("a", "b"): 0.5, ("b", "c"): 0.6}
+    result = build_route_maneuvers(["a", "b", "c"], geometries, distances)
+    assert len(result) == 1
+    assert result[0]["type"] == "left"
+    assert result[0]["from_segment_id"] == "a"
+    assert result[0]["to_segment_id"] == "b"
+    assert result[0]["distance_from_route_start_km"] == 0.5
+
+
+def test_maneuver_is_not_invented_for_missing_or_disconnected_geometry():
+    from app.route_intelligence import build_route_maneuvers
+    assert build_route_maneuvers(["a", "b"], {"a": [(3, 6), (3.001, 6)]},
+                                 {("a", "b"): 0.5}) == []
+    assert build_route_maneuvers(
+        ["a", "b"],
+        {"a": [(3, 6), (3.001, 6)], "b": [(3.01, 6.01), (3.01, 6.011)]},
+        {("a", "b"): 0.5}) == []
