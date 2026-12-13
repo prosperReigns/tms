@@ -150,3 +150,45 @@ def test_topology_validation_rejects_junction_beyond_tolerance():
     ], [{"id": "ab", "from": "a", "to": "b"}])
     assert result["summary"]["disconnected_connections"] == 1
     assert result["issues"][0]["code"] == "disconnected_junction"
+
+
+
+def test_bulk_geometry_import_accepts_geojson_order_and_multiple_segments():
+    from app.main import SegmentGeometryBulkImport
+    from uuid import uuid4
+    first, second = uuid4(), uuid4()
+    payload = SegmentGeometryBulkImport(features=[
+        {"segment_id": first, "coordinates": [[3.379, 6.524], [3.380, 6.525]]},
+        {"segment_id": second, "coordinates": [[3.381, 6.526], [3.382, 6.527]]},
+    ])
+    assert len(payload.features) == 2
+    assert payload.features[0].coordinates[0] == (3.379, 6.524)
+
+
+def test_bulk_geometry_import_rejects_duplicate_segment_ids():
+    import pytest
+    from pydantic import ValidationError
+    from app.main import SegmentGeometryBulkImport
+    from uuid import uuid4
+    segment_id = uuid4()
+    with pytest.raises(ValidationError):
+        SegmentGeometryBulkImport(features=[
+            {"segment_id": segment_id, "coordinates": [[3.0, 6.0], [3.1, 6.1]]},
+            {"segment_id": segment_id, "coordinates": [[3.2, 6.2], [3.3, 6.3]]},
+        ])
+
+
+def test_bulk_geometry_import_limits_batch_size_and_rejects_invalid_wgs84():
+    import pytest
+    from pydantic import ValidationError
+    from app.main import SegmentGeometryBulkImport
+    from uuid import uuid4
+    with pytest.raises(ValidationError):
+        SegmentGeometryBulkImport(features=[
+            {"segment_id": uuid4(), "coordinates": [[3.0, 6.0], [181.0, 6.1]]}
+        ])
+    with pytest.raises(ValidationError):
+        SegmentGeometryBulkImport(features=[
+            {"segment_id": uuid4(), "coordinates": [[3.0, 6.0], [3.1, 6.1]]}
+            for _ in range(201)
+        ])
