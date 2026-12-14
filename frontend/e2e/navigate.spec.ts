@@ -22,6 +22,8 @@ test("commuter can enter an origin and destination and request route options", a
             area: "Ikeja",
             latitude: 6.6018,
             longitude: 3.3515,
+            geometry: null,
+            geometry_source: "representative_point",
             speed_source: "measured",
             speed_kph: 24,
             incidents: [],
