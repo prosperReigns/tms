@@ -492,3 +492,39 @@ A restore replaces the configured database. Test it against a separate environme
 Use [docs/pilot-field-validation.md](docs/pilot-field-validation.md) and the blank [templates/pilot_observation_log.csv](templates/pilot_observation_log.csv) before connecting a corridor. The protocol requires independently reviewed manual counts, per-direction and per-class comparisons, verified road topology, speed calibration, incident review and route legality checks. The CSV is a blank template, not real observations.
 
 Do not claim the corridor is live or validated until the relevant authority has approved it, real devices or approved probe feeds are connected, the field reference observations have been collected, and the pre-agreed acceptance gates have passed. No Lagos corridor, agency permission, live feed or measured traffic dataset is included by this commit.
+
+
+## Automated application testing
+
+UrbanFlow has separate layers of automated checks:
+
+- **Backend unit and domain tests:** run with `cd backend && python -m pytest -q`.
+- **Backend HTTP authentication tests:** exercise the real FastAPI login and current-user endpoints against the isolated PostgreSQL database used by CI. They create uniquely named test accounts and remove them after each test.
+- **Web browser end-to-end tests:** run with `cd frontend && npm install && npx playwright install chromium && npm run test:e2e`. Playwright opens the actual Vite application in Chromium and tests staff sign-in success/failure, credential input, and commuter route-form submission/rendering.
+- **Frontend production build and mobile typecheck:** remain separate CI jobs.
+
+The browser suite intercepts API calls with explicitly synthetic fixtures. This verifies frontend interactions and response handling without writing to a live backend or production database. It does not claim that mocked browser responses prove backend correctness. Backend authentication is checked separately through HTTP-level tests. GPS hardware, camera streams, third-party geocoding, real traffic feeds, and production infrastructure require dedicated environment or field tests and are not simulated as real.
+
+Run the complete local test workflow:
+
+```bash
+# Backend (requires a migrated, isolated PostGIS test database)
+cd backend
+python -m pip install -r requirements.txt
+alembic upgrade head
+python -m pytest -q
+
+# Web browser tests
+cd ../frontend
+npm install
+npx playwright install chromium
+npm run test:e2e
+
+# Existing web build and mobile static checks
+npm run build
+cd ../mobile
+npm install
+npm run typecheck
+```
+
+Never point test configuration at a production database or use real staff credentials in test fixtures. Browser tests must use synthetic identities only. CI runs the browser suite independently and uploads Playwright screenshots, videos and traces for failed runs.
