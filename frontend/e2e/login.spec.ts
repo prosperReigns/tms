@@ -16,7 +16,7 @@ test("staff can enter credentials and sign in", async ({ page }) => {
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByText("Signed in successfully.")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Staff sign in" })).toHaveCount(0);
-  await expect(page.evaluate(() => sessionStorage.getItem("urbanflow_token"))).resolves.toBe("e2e-test-token");
+  expect(await page.evaluate(() => sessionStorage.getItem("urbanflow_token"))).toBe("e2e-test-token");
 });
 
 test("staff login displays an authentication error for invalid credentials", async ({ page }) => {
@@ -29,5 +29,5 @@ test("staff login displays an authentication error for invalid credentials", asy
   await page.getByRole("button", { name: "Sign in" }).click();
 
   await expect(page.getByText("Incorrect email or password")).toBeVisible();
-  await expect(page.evaluate(() => sessionStorage.getItem("urbanflow_token"))).resolves.toBeNull();
+  expect(await page.evaluate(() => sessionStorage.getItem("urbanflow_token"))).toBeNull();
 });
